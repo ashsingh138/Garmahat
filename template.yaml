@@ -1,0 +1,171 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Garmahat - Hindi voice reports of people sleeping in the cold, matched to blanket volunteers.
+
+Parameters:
+  BotTokenParam:
+    Type: String
+    Default: /garmahat/telegram_bot_token
+    Description: SSM SecureString holding the Telegram bot token
+  WebhookSecretParam:
+    Type: String
+    Default: /garmahat/telegram_webhook_secret
+    Description: SSM SecureString holding the Telegram webhook secret header value
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [arm64]
+    Timeout: 15
+    MemorySize: 256
+    CodeUri: src/
+    Environment:
+      Variables:
+        BOT_TOKEN_PARAM: !Ref BotTokenParam
+        REQUESTS_TABLE: !Ref RequestsTable
+        AUDIO_BUCKET: !Ref AudioBucket
+
+Resources:
+  # ---------- Storage ----------
+  AudioBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-voice-notes
+            Status: Enabled
+            ExpirationInDays: 7
+
+  RequestsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: request_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: request_id
+          KeyType: HASH
+
+  # Remembers Telegram update_ids we already handled (entries expire by TTL)
+  SeenUpdatesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: update_id
+          AttributeType: N
+      KeySchema:
+        - AttributeName: update_id
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+
+  # ---------- API ----------
+  GarmahatApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10
+
+  # ---------- Functions ----------
+  WebhookFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.webhook.handler
+      Description: Telegram webhook - verify, dedupe, start the workflow
+      Environment:
+        Variables:
+          WEBHOOK_SECRET_PARAM: !Ref WebhookSecretParam
+          SEEN_UPDATES_TABLE: !Ref SeenUpdatesTable
+          STATE_MACHINE_ARN: !Ref GarmahatStateMachine
+      Events:
+        Telegram:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref GarmahatApi
+            Path: /webhook
+            Method: POST
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource:
+                - !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${BotTokenParam}
+                - !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${WebhookSecretParam}
+            - Effect: Allow
+              Action: [dynamodb:PutItem, dynamodb:DeleteItem]
+              Resource: !GetAtt SeenUpdatesTable.Arn
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt RequestsTable.Arn
+            - Effect: Allow
+              Action: states:StartExecution
+              Resource: !Ref GarmahatStateMachine
+
+  SaveAudioFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.save_audio.handler
+      Description: Download the voice note from Telegram and store it in S3
+      Timeout: 30
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${BotTokenParam}
+            - Effect: Allow
+              Action: s3:PutObject
+              Resource: !Sub ${AudioBucket.Arn}/audio/*
+            - Effect: Allow
+              Action: dynamodb:UpdateItem
+              Resource: !GetAtt RequestsTable.Arn
+
+  NotifyFailureFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.notify_failure.handler
+      Description: Tell the reporter honestly that something went wrong
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${BotTokenParam}
+            - Effect: Allow
+              Action: dynamodb:UpdateItem
+              Resource: !GetAtt RequestsTable.Arn
+
+  # ---------- Workflow ----------
+  GarmahatStateMachine:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      DefinitionUri: statemachine/garmahat.asl.json
+      DefinitionSubstitutions:
+        SaveAudioFunctionArn: !GetAtt SaveAudioFunction.Arn
+        NotifyFailureFunctionArn: !GetAtt NotifyFailureFunction.Arn
+      Policies:
+        - LambdaInvokePolicy:
+            FunctionName: !Ref SaveAudioFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref NotifyFailureFunction
+
+Outputs:
+  WebhookUrl:
+    Description: Pass this to scripts/set_webhook.py
+    Value: !Sub https://${GarmahatApi}.execute-api.${AWS::Region}.amazonaws.com/webhook
+  AudioBucketName:
+    Value: !Ref AudioBucket

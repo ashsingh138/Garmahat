@@ -1,0 +1,25 @@
+{
+  "Comment": "Garmahat request workflow (Phase 1: save the voice note)",
+  "StartAt": "SaveAudio",
+  "States": {
+    "SaveAudio": {
+      "Type": "Task",
+      "Resource": "${SaveAudioFunctionArn}",
+      "Retry": [
+        { "ErrorEquals": ["States.ALL"], "IntervalSeconds": 2, "MaxAttempts": 2, "BackoffRate": 2.0 }
+      ],
+      "Catch": [
+        { "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "NotifyFailure" }
+      ],
+      "Next": "Done"
+    },
+    "NotifyFailure": {
+      "Type": "Task",
+      "Resource": "${NotifyFailureFunctionArn}",
+      "ResultPath": null,
+      "Next": "Failed"
+    },
+    "Done": { "Type": "Succeed" },
+    "Failed": { "Type": "Fail", "Error": "RequestFailed", "Cause": "See NotifyFailure and Lambda logs" }
+  }
+}
