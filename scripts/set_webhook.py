@@ -4,6 +4,7 @@ Usage: python scripts/set_webhook.py <WebhookUrl from the stack outputs>
 Reads the bot token and webhook secret from SSM, so nothing secret is typed or stored in a file.
 """
 import json
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -16,7 +17,10 @@ WEBHOOK_SECRET_PARAM = "/garmahat/telegram_webhook_secret"
 
 
 def read_parameter(ssm, name: str) -> str:
-    return ssm.get_parameter(Name=name, WithDecryption=True)["Parameter"]["Value"]
+    try:
+        return ssm.get_parameter(Name=name, WithDecryption=True)["Parameter"]["Value"]
+    except ssm.exceptions.ParameterNotFound:
+        sys.exit(f"SSM parameter {name} not found in {REGION}. Create it first (see the SSM step).")
 
 
 def main() -> None:
@@ -25,6 +29,8 @@ def main() -> None:
 
     ssm = boto3.client("ssm", region_name=REGION)
     token = read_parameter(ssm, BOT_TOKEN_PARAM)
+    if not re.fullmatch(r"\d+:[A-Za-z0-9_-]{30,}", token):
+        sys.exit(f"{BOT_TOKEN_PARAM} does not look like a bot token (expected 123456:ABC...). Store it again.")
     payload = {
         "url": sys.argv[1],
         "secret_token": read_parameter(ssm, WEBHOOK_SECRET_PARAM),

@@ -2,6 +2,7 @@
 import json
 import logging
 import os
+import time
 import urllib.error
 import urllib.request
 
@@ -10,7 +11,8 @@ import boto3
 logger = logging.getLogger(__name__)
 
 _ssm = boto3.client("ssm")
-_parameter_cache: dict[str, str] = {}
+PARAMETER_CACHE_SECONDS = 300
+_parameter_cache: dict[str, tuple[str, float]] = {}
 
 
 class TelegramError(Exception):
@@ -18,11 +20,14 @@ class TelegramError(Exception):
 
 
 def get_parameter(name: str) -> str:
-    """Read a SecureString from SSM once per Lambda container."""
-    if name not in _parameter_cache:
-        response = _ssm.get_parameter(Name=name, WithDecryption=True)
-        _parameter_cache[name] = response["Parameter"]["Value"]
-    return _parameter_cache[name]
+    """Read a SecureString from SSM, cached for a few minutes so changed secrets are picked up."""
+    cached = _parameter_cache.get(name)
+    if cached and time.time() - cached[1] < PARAMETER_CACHE_SECONDS:
+        return cached[0]
+    response = _ssm.get_parameter(Name=name, WithDecryption=True)
+    value = response["Parameter"]["Value"]
+    _parameter_cache[name] = (value, time.time())
+    return value
 
 
 def _bot_token() -> str:
