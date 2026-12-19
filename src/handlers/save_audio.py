@@ -15,7 +15,8 @@ dynamodb = boto3.client("dynamodb")
 
 def handler(event, context):
     request_id = event["request_id"]
-    audio_key = f"audio/{request_id}.ogg"
+    # job_name is unique per voice note, so a follow-up answer never overwrites the first one.
+    audio_key = f"audio/{event['job_name']}.ogg"
 
     audio_bytes = telegram.download_file(event["file_id"])
     s3.put_object(

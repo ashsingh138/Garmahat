@@ -12,6 +12,35 @@ Parameters:
     Default: /garmahat/telegram_webhook_secret
     Description: SSM SecureString holding the Telegram webhook secret header value
 
+  BedrockModelId:
+    Type: String
+    Default: anthropic.claude-haiku-4-5-20251001-v1:0
+    Description: Bedrock model or inference profile ID used to extract request details
+  ExtractionMode:
+    Type: String
+    Default: bedrock
+    AllowedValues: [bedrock, demo]
+    Description: "demo returns sample details instead of calling Bedrock (testing only; the reporter is told)"
+  OfferTimeoutSeconds:
+    Type: Number
+    Default: 60
+    MinValue: 15
+    Description: How long a volunteer has to answer an offer before the next volunteer is asked
+
+  DashboardKeyParam:
+    Type: String
+    Default: /garmahat/dashboard_key
+    Description: SSM SecureString with the key the web dashboard must send
+  DeliveryTimeoutSeconds:
+    Type: Number
+    Default: 21600
+    MinValue: 60
+    Description: How long a volunteer has to confirm delivery (default 6 hours) before the reporter is told it is unconfirmed
+  PollyVoiceId:
+    Type: String
+    Default: Kajal
+    Description: Amazon Polly neural voice for the Hindi delivery message
+
 Globals:
   Function:
     Runtime: python3.12
@@ -23,6 +52,8 @@ Globals:
       Variables:
         BOT_TOKEN_PARAM: !Ref BotTokenParam
         REQUESTS_TABLE: !Ref RequestsTable
+        VOLUNTEERS_TABLE: !Ref VolunteersTable
+        OFFERS_TABLE: !Ref OffersTable
         AUDIO_BUCKET: !Ref AudioBucket
 
 Resources:
@@ -52,9 +83,78 @@ Resources:
       AttributeDefinitions:
         - AttributeName: request_id
           AttributeType: S
+        - AttributeName: awaiting_chat_id
+          AttributeType: N
+        - AttributeName: merge_key
+          AttributeType: S
+        - AttributeName: reporter_chat_id
+          AttributeType: N
+        - AttributeName: created_at
+          AttributeType: N
       KeySchema:
         - AttributeName: request_id
           KeyType: HASH
+      # Sparse index: only requests that are waiting for the reporter's answer carry awaiting_chat_id
+      GlobalSecondaryIndexes:
+        - IndexName: awaiting-index
+          KeySchema:
+            - AttributeName: awaiting_chat_id
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+        # Finds open requests about the same place (area + landmark) so duplicate reports can be merged
+        - IndexName: merge-index
+          KeySchema:
+            - AttributeName: merge_key
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+
+        # A reporter's latest requests, used to attach a shared location
+        - IndexName: reporter-index
+          KeySchema:
+            - AttributeName: reporter_chat_id
+              KeyType: HASH
+            - AttributeName: created_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  # One row per volunteer, keyed by their Telegram chat id. Looked up by area when matching.
+  VolunteersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: chat_id
+          AttributeType: N
+        - AttributeName: area_key
+          AttributeType: S
+      KeySchema:
+        - AttributeName: chat_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: area-index
+          KeySchema:
+            - AttributeName: area_key
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+
+  # One row per question to a volunteer. Holds the Step Functions task token (never sent to Telegram).
+  OffersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: offer_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: offer_id
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: delete_at
+        Enabled: true
 
   # Remembers Telegram update_ids we already handled (entries expire by TTL)
   SeenUpdatesTable:
@@ -75,6 +175,12 @@ Resources:
   GarmahatApi:
     Type: AWS::Serverless::HttpApi
     Properties:
+      # The dashboard (hosted on Amplify) calls GET /dashboard from the browser. The data is protected by a key.
+      CorsConfiguration:
+        AllowOrigins: ["*"]
+        AllowMethods: [GET]
+        AllowHeaders: [x-dashboard-key]
+        MaxAge: 600
       DefaultRouteSettings:
         ThrottlingBurstLimit: 20
         ThrottlingRateLimit: 10
@@ -109,11 +215,28 @@ Resources:
               Action: [dynamodb:PutItem, dynamodb:DeleteItem]
               Resource: !GetAtt SeenUpdatesTable.Arn
             - Effect: Allow
-              Action: dynamodb:PutItem
+              Action: [dynamodb:PutItem, dynamodb:UpdateItem]
               Resource: !GetAtt RequestsTable.Arn
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !Sub ${RequestsTable.Arn}/index/awaiting-index
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !Sub ${RequestsTable.Arn}/index/reporter-index
+            # /volunteer saves the volunteer; Accept subtracts stock in a transaction
+            - Effect: Allow
+              Action: [dynamodb:PutItem, dynamodb:UpdateItem]
+              Resource: !GetAtt VolunteersTable.Arn
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource: !GetAtt OffersTable.Arn
             - Effect: Allow
               Action: states:StartExecution
               Resource: !Ref GarmahatStateMachine
+            # SendTaskSuccess does not support resource-level permissions, so "*" is the only choice
+            - Effect: Allow
+              Action: states:SendTaskSuccess
+              Resource: "*"
 
   SaveAudioFunction:
     Type: AWS::Serverless::Function
@@ -149,23 +272,244 @@ Resources:
               Action: dynamodb:UpdateItem
               Resource: !GetAtt RequestsTable.Arn
 
+  ExtractDetailsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.extract_details.handler
+      Description: Read the transcript and ask Bedrock for area, landmark, people_count, urgency
+      Timeout: 60
+      Environment:
+        Variables:
+          BEDROCK_MODEL_ID: !Ref BedrockModelId
+          EXTRACTION_MODE: !Ref ExtractionMode
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub ${AudioBucket.Arn}/transcripts/*
+            - Effect: Allow
+              Action: dynamodb:UpdateItem
+              Resource: !GetAtt RequestsTable.Arn
+            # Anthropic and Amazon Nova models only. The wildcard region is needed for cross-region inference profiles.
+            - Effect: Allow
+              Action: bedrock:InvokeModel
+              Resource:
+                - arn:aws:bedrock:*::foundation-model/anthropic.*
+                - arn:aws:bedrock:*::foundation-model/amazon.nova-*
+                - !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*
+
+  ReplyToReporterFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.reply_to_reporter.handler
+      Description: Save the extracted details and answer the reporter in Hindi
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${BotTokenParam}
+            - Effect: Allow
+              Action: dynamodb:UpdateItem
+              Resource: !GetAtt RequestsTable.Arn
+
+  FindVolunteersFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.find_volunteers.handler
+      Description: List volunteers in the area who have enough blankets
+      Environment:
+        Variables:
+          OFFER_TIMEOUT_SECONDS: !Ref OfferTimeoutSeconds
+          DELIVERY_TIMEOUT_SECONDS: !Ref DeliveryTimeoutSeconds
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !Sub ${VolunteersTable.Arn}/index/area-index
+            - Effect: Allow
+              Action: dynamodb:UpdateItem
+              Resource: !GetAtt RequestsTable.Arn
+
+  AskVolunteerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.ask_volunteer.handler
+      Description: Send Accept / Decline buttons to one volunteer (waitForTaskToken)
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${BotTokenParam}
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !GetAtt VolunteersTable.Arn
+            - Effect: Allow
+              Action: [dynamodb:PutItem, dynamodb:UpdateItem]
+              Resource: !GetAtt OffersTable.Arn
+            # Used only to skip a volunteer the bot cannot reach
+            - Effect: Allow
+              Action: states:SendTaskSuccess
+              Resource: "*"
+
+  ExpireOfferFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.expire_offer.handler
+      Description: Close an offer the volunteer did not answer in time
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${BotTokenParam}
+            - Effect: Allow
+              Action: dynamodb:UpdateItem
+              Resource: !GetAtt OffersTable.Arn
+
+  NotifyReporterFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.notify_reporter.handler
+      Description: Tell the reporter how the request ended (Hindi voice message from Polly on delivery)
+      Timeout: 40
+      Environment:
+        Variables:
+          POLLY_VOICE_ID: !Ref PollyVoiceId
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${BotTokenParam}
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource: !GetAtt RequestsTable.Arn
+            # Polly has no resource-level permission for SynthesizeSpeech without lexicons
+            - Effect: Allow
+              Action: polly:SynthesizeSpeech
+              Resource: "*"
+
+  MergeDuplicatesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.merge_duplicates.handler
+      Description: Join a new report to an older open request about the same place
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !Sub ${RequestsTable.Arn}/index/merge-index
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource: !GetAtt RequestsTable.Arn
+
+  DashboardFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.dashboard_api.handler
+      Description: Read-only JSON for the web dashboard (needs the dashboard key)
+      Environment:
+        Variables:
+          DASHBOARD_KEY_PARAM: !Ref DashboardKeyParam
+      Events:
+        Dashboard:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref GarmahatApi
+            Path: /dashboard
+            Method: GET
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${DashboardKeyParam}
+            - Effect: Allow
+              Action: dynamodb:Scan
+              Resource:
+                - !GetAtt RequestsTable.Arn
+                - !GetAtt VolunteersTable.Arn
+
+  AwaitDeliveryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.await_delivery.handler
+      Description: Send the volunteer a Delivered button and wait for the tap (waitForTaskToken)
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${BotTokenParam}
+            - Effect: Allow
+              Action: [dynamodb:PutItem, dynamodb:UpdateItem]
+              Resource: !GetAtt OffersTable.Arn
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !GetAtt RequestsTable.Arn
+
   # ---------- Workflow ----------
   GarmahatStateMachine:
     Type: AWS::Serverless::StateMachine
     Properties:
       DefinitionUri: statemachine/garmahat.asl.json
       DefinitionSubstitutions:
+        AudioBucketName: !Ref AudioBucket
         SaveAudioFunctionArn: !GetAtt SaveAudioFunction.Arn
+        ExtractFunctionArn: !GetAtt ExtractDetailsFunction.Arn
+        ReplyFunctionArn: !GetAtt ReplyToReporterFunction.Arn
+        FindVolunteersFunctionArn: !GetAtt FindVolunteersFunction.Arn
+        AskVolunteerFunctionArn: !GetAtt AskVolunteerFunction.Arn
+        ExpireOfferFunctionArn: !GetAtt ExpireOfferFunction.Arn
+        NotifyReporterFunctionArn: !GetAtt NotifyReporterFunction.Arn
+        AwaitDeliveryFunctionArn: !GetAtt AwaitDeliveryFunction.Arn
+        MergeFunctionArn: !GetAtt MergeDuplicatesFunction.Arn
         NotifyFailureFunctionArn: !GetAtt NotifyFailureFunction.Arn
       Policies:
         - LambdaInvokePolicy:
             FunctionName: !Ref SaveAudioFunction
         - LambdaInvokePolicy:
+            FunctionName: !Ref ExtractDetailsFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref ReplyToReporterFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref FindVolunteersFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref AskVolunteerFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref ExpireOfferFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref NotifyReporterFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref AwaitDeliveryFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref MergeDuplicatesFunction
+        - LambdaInvokePolicy:
             FunctionName: !Ref NotifyFailureFunction
+        # Amazon Transcribe uses these permissions to read the audio and write the transcript
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: [transcribe:StartTranscriptionJob, transcribe:GetTranscriptionJob]
+              Resource: !Sub arn:aws:transcribe:${AWS::Region}:${AWS::AccountId}:transcription-job/*
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub ${AudioBucket.Arn}/audio/*
+            - Effect: Allow
+              Action: s3:PutObject
+              Resource: !Sub ${AudioBucket.Arn}/transcripts/*
 
 Outputs:
   WebhookUrl:
     Description: Pass this to scripts/set_webhook.py
     Value: !Sub https://${GarmahatApi}.execute-api.${AWS::Region}.amazonaws.com/webhook
+  DashboardApiUrl:
+    Description: Used by scripts/deploy_dashboard.py and the dashboard page
+    Value: !Sub https://${GarmahatApi}.execute-api.${AWS::Region}.amazonaws.com/dashboard
   AudioBucketName:
     Value: !Ref AudioBucket

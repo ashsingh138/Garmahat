@@ -1,16 +1,257 @@
 {
-  "Comment": "Garmahat request workflow (Phase 1: save the voice note)",
-  "StartAt": "SaveAudio",
+  "Comment": "Garmahat request workflow (Phase 2: save audio, transcribe, extract details)",
+  "StartAt": "HasText",
   "States": {
+    "HasText": {
+      "Type": "Choice",
+      "Comment": "A typed follow-up answer skips audio and transcription",
+      "Choices": [{ "Variable": "$.text", "IsPresent": true, "Next": "ExtractDetails" }],
+      "Default": "SaveAudio"
+    },
     "SaveAudio": {
       "Type": "Task",
       "Resource": "${SaveAudioFunctionArn}",
-      "Retry": [
-        { "ErrorEquals": ["States.ALL"], "IntervalSeconds": 2, "MaxAttempts": 2, "BackoffRate": 2.0 }
+      "Retry": [{ "ErrorEquals": ["States.ALL"], "IntervalSeconds": 2, "MaxAttempts": 2, "BackoffRate": 2.0 }],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "NotifyFailure" }],
+      "Next": "StartTranscription"
+    },
+    "StartTranscription": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:transcribe:startTranscriptionJob",
+      "Parameters": {
+        "TranscriptionJobName.$": "$.job_name",
+        "LanguageCode": "hi-IN",
+        "MediaFormat": "ogg",
+        "Media": { "MediaFileUri.$": "States.Format('s3://${AudioBucketName}/{}', $.audio_key)" },
+        "OutputBucketName": "${AudioBucketName}",
+        "OutputKey.$": "States.Format('transcripts/{}.json', $.job_name)"
+      },
+      "ResultPath": null,
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "NotifyFailure" }],
+      "Next": "InitPollCounter"
+    },
+    "InitPollCounter": {
+      "Type": "Pass",
+      "Result": { "n": 0 },
+      "ResultPath": "$.poll",
+      "Next": "WaitForTranscript"
+    },
+    "WaitForTranscript": { "Type": "Wait", "Seconds": 5, "Next": "GetTranscription" },
+    "GetTranscription": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:transcribe:getTranscriptionJob",
+      "Parameters": { "TranscriptionJobName.$": "$.job_name" },
+      "ResultPath": "$.job",
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "NotifyFailure" }],
+      "Next": "CheckTranscription"
+    },
+    "CheckTranscription": {
+      "Type": "Choice",
+      "Choices": [
+        { "Variable": "$.job.TranscriptionJob.TranscriptionJobStatus", "StringEquals": "COMPLETED", "Next": "ExtractDetails" },
+        { "Variable": "$.job.TranscriptionJob.TranscriptionJobStatus", "StringEquals": "FAILED", "Next": "TranscribeFailed" },
+        { "Variable": "$.poll.n", "NumericGreaterThanEquals": 36, "Next": "TranscribeFailed" }
       ],
+      "Default": "CountPoll"
+    },
+    "CountPoll": {
+      "Type": "Pass",
+      "Parameters": { "n.$": "States.MathAdd($.poll.n, 1)" },
+      "ResultPath": "$.poll",
+      "Next": "WaitForTranscript"
+    },
+    "TranscribeFailed": {
+      "Type": "Pass",
+      "Result": { "Error": "TranscriptionFailed", "Cause": "Transcribe job failed or took too long" },
+      "ResultPath": "$.error",
+      "Next": "NotifyFailure"
+    },
+    "ExtractDetails": {
+      "Type": "Task",
+      "Resource": "${ExtractFunctionArn}",
+      "Retry": [{ "ErrorEquals": ["States.ALL"], "IntervalSeconds": 2, "MaxAttempts": 2, "BackoffRate": 2.0 }],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "NotifyFailure" }],
+      "Next": "ReplyToReporter"
+    },
+    "ReplyToReporter": {
+      "Type": "Task",
+      "Resource": "${ReplyFunctionArn}",
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "NotifyFailure" }],
+      "Next": "ShouldFindVolunteers"
+    },
+    "ShouldFindVolunteers": {
+      "Type": "Choice",
+      "Choices": [{ "Variable": "$.outcome", "StringEquals": "COMPLETE", "Next": "MergeDuplicates" }],
+      "Default": "Done"
+    },
+    "MergeDuplicates": {
+      "Type": "Task",
+      "Resource": "${MergeFunctionArn}",
+      "Retry": [{ "ErrorEquals": ["States.ALL"], "IntervalSeconds": 2, "MaxAttempts": 2, "BackoffRate": 2.0 }],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "NotifyFailure" }],
+      "Next": "WasMerged"
+    },
+    "WasMerged": {
+      "Type": "Choice",
+      "Choices": [{ "Variable": "$.merged", "BooleanEquals": true, "Next": "TellMerged" }],
+      "Default": "FindVolunteers"
+    },
+    "TellMerged": {
+      "Type": "Task",
+      "Resource": "${NotifyReporterFunctionArn}",
+      "Parameters": {
+        "notice": "MERGED",
+        "request_id.$": "$.request_id",
+        "chat_id.$": "$.chat_id",
+        "primary_status.$": "$.primary_status"
+      },
+      "ResultPath": null,
+      "Retry": [{ "ErrorEquals": ["States.ALL"], "IntervalSeconds": 2, "MaxAttempts": 3, "BackoffRate": 2.0 }],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "NotifyFailure" }],
+      "Next": "Done"
+    },
+    "FindVolunteers": {
+      "Type": "Task",
+      "Resource": "${FindVolunteersFunctionArn}",
+      "Retry": [{ "ErrorEquals": ["States.ALL"], "IntervalSeconds": 2, "MaxAttempts": 2, "BackoffRate": 2.0 }],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "NotifyFailure" }],
+      "Next": "HasCandidates"
+    },
+    "HasCandidates": {
+      "Type": "Choice",
+      "Choices": [{ "Variable": "$.candidate_count", "NumericGreaterThan": 0, "Next": "PrepareOffer" }],
+      "Default": "NoVolunteer"
+    },
+    "PrepareOffer": {
+      "Type": "Pass",
+      "Comment": "A short random id for the Telegram button (8 characters)",
+      "Parameters": { "id.$": "States.ArrayGetItem(States.StringSplit(States.UUID(), '-'), 0)" },
+      "ResultPath": "$.offer",
+      "Next": "AskVolunteer"
+    },
+    "AskVolunteer": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
+      "Parameters": {
+        "FunctionName": "${AskVolunteerFunctionArn}",
+        "Payload": {
+          "token.$": "$$.Task.Token",
+          "offer_id.$": "$.offer.id",
+          "request_id.$": "$.request_id",
+          "volunteer_chat_id.$": "States.ArrayGetItem($.candidates, $.cursor.index)",
+          "blankets_needed.$": "$.blankets_needed",
+          "extraction.$": "$.extraction",
+          "offer_timeout.$": "$.offer_timeout"
+        }
+      },
+      "TimeoutSecondsPath": "$.sf_timeout",
+      "ResultPath": "$.offer_result",
       "Catch": [
+        { "ErrorEquals": ["States.Timeout"], "ResultPath": "$.offer_error", "Next": "ExpireOffer" },
         { "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "NotifyFailure" }
       ],
+      "Next": "CheckDecision"
+    },
+    "CheckDecision": {
+      "Type": "Choice",
+      "Choices": [{ "Variable": "$.offer_result.decision", "StringEquals": "ACCEPTED", "Next": "NotifyAssigned" }],
+      "Default": "NextCandidate"
+    },
+    "ExpireOffer": {
+      "Type": "Task",
+      "Resource": "${ExpireOfferFunctionArn}",
+      "Parameters": { "offer_id.$": "$.offer.id" },
+      "ResultPath": null,
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "NotifyFailure" }],
+      "Next": "NextCandidate"
+    },
+    "NextCandidate": {
+      "Type": "Pass",
+      "Parameters": { "index.$": "States.MathAdd($.cursor.index, 1)" },
+      "ResultPath": "$.cursor",
+      "Next": "MoreCandidates"
+    },
+    "MoreCandidates": {
+      "Type": "Choice",
+      "Choices": [{ "Variable": "$.cursor.index", "NumericLessThanPath": "$.candidate_count", "Next": "PrepareOffer" }],
+      "Default": "NoVolunteer"
+    },
+    "NotifyAssigned": {
+      "Type": "Task",
+      "Resource": "${NotifyReporterFunctionArn}",
+      "Parameters": {
+        "notice": "ASSIGNED",
+        "request_id.$": "$.request_id",
+        "chat_id.$": "$.chat_id",
+        "volunteer_name.$": "$.offer_result.volunteer_name"
+      },
+      "ResultPath": null,
+      "Retry": [{ "ErrorEquals": ["States.ALL"], "IntervalSeconds": 2, "MaxAttempts": 3, "BackoffRate": 2.0 }],
+      "Next": "PrepareDelivery"
+    },
+    "PrepareDelivery": {
+      "Type": "Pass",
+      "Comment": "A short random id for the Delivered button",
+      "Parameters": { "id.$": "States.ArrayGetItem(States.StringSplit(States.UUID(), '-'), 0)" },
+      "ResultPath": "$.delivery",
+      "Next": "AwaitDelivery"
+    },
+    "AwaitDelivery": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
+      "Parameters": {
+        "FunctionName": "${AwaitDeliveryFunctionArn}",
+        "Payload": {
+          "token.$": "$$.Task.Token",
+          "delivery_id.$": "$.delivery.id",
+          "request_id.$": "$.request_id",
+          "volunteer_chat_id.$": "States.ArrayGetItem($.candidates, $.cursor.index)",
+          "volunteer_name.$": "$.offer_result.volunteer_name",
+          "extraction.$": "$.extraction",
+          "delivery_timeout.$": "$.delivery_timeout"
+        }
+      },
+      "TimeoutSecondsPath": "$.delivery_sf_timeout",
+      "ResultPath": "$.delivery_result",
+      "Catch": [
+        { "ErrorEquals": ["States.ALL"], "ResultPath": "$.delivery_error", "Next": "DeliveryUnconfirmed" }
+      ],
+      "Next": "DeliveredNotice"
+    },
+    "DeliveredNotice": {
+      "Type": "Task",
+      "Resource": "${NotifyReporterFunctionArn}",
+      "Parameters": {
+        "notice": "DELIVERED",
+        "request_id.$": "$.request_id",
+        "chat_id.$": "$.chat_id",
+        "volunteer_name.$": "$.delivery_result.volunteer_name"
+      },
+      "ResultPath": null,
+      "Retry": [{ "ErrorEquals": ["States.ALL"], "IntervalSeconds": 2, "MaxAttempts": 3, "BackoffRate": 2.0 }],
+      "Next": "Done"
+    },
+    "DeliveryUnconfirmed": {
+      "Type": "Task",
+      "Comment": "Not NotifyFailure: the request was assigned, so it must not be marked FAILED",
+      "Resource": "${NotifyReporterFunctionArn}",
+      "Parameters": {
+        "notice": "DELIVERY_UNCONFIRMED",
+        "request_id.$": "$.request_id",
+        "chat_id.$": "$.chat_id",
+        "error.$": "$.delivery_error"
+      },
+      "ResultPath": null,
+      "Retry": [{ "ErrorEquals": ["States.ALL"], "IntervalSeconds": 2, "MaxAttempts": 3, "BackoffRate": 2.0 }],
+      "Next": "Done"
+    },
+    "NoVolunteer": {
+      "Type": "Task",
+      "Resource": "${NotifyReporterFunctionArn}",
+      "Parameters": { "notice": "UNFULFILLED", "request_id.$": "$.request_id", "chat_id.$": "$.chat_id" },
+      "ResultPath": null,
+      "Retry": [{ "ErrorEquals": ["States.ALL"], "IntervalSeconds": 2, "MaxAttempts": 3, "BackoffRate": 2.0 }],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "NotifyFailure" }],
       "Next": "Done"
     },
     "NotifyFailure": {
