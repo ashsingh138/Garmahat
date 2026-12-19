@@ -54,6 +54,8 @@ VOLUNTEER_USAGE = (
     "/volunteer नाम, इलाका, कंबल की संख्या\n"
     "उदाहरण: /volunteer रवि, सेक्टर 15, 5"
 )
+ADD_USAGE = "कंबल जोड़ने के लिए ऐसे लिखें: /add 10"
+ADD_REFUSED = "कंबल नहीं जोड़े जा सके। पहले /volunteer से दर्ज हों। एक स्वयंसेवक के पास अधिकतम 500 कंबल दर्ज हो सकते हैं।"
 BUTTON_ACCEPT = "स्वीकार करें"
 BUTTON_DECLINE = "मना करें"
 OFFER_ACCEPTED = "आपने स्वीकार किया। धन्यवाद! कृपया जल्दी पहुँचें।"
@@ -74,6 +76,17 @@ def volunteer_saved(name, area, blankets):
     return f"धन्यवाद {name}! आप {area} में {blankets} कंबल के साथ दर्ज हो गए हैं।"
 
 
+def stock_added(name, added, total):
+    return f"{name}, {added} कंबल जोड़ दिए गए। अब आपके पास {total} कंबल हैं।"
+
+
+def volunteer_replaced(old_name, old_area, old_blankets):
+    return (
+        f"ध्यान दें: इस Telegram खाते पर पहले {old_name} ({old_area}, {old_blankets} कंबल) दर्ज थे। "
+        "एक खाते से एक ही स्वयंसेवक दर्ज होता है। दूसरे स्वयंसेवक अपने फ़ोन से जुड़ें।"
+    )
+
+
 def volunteer_offer(area, landmark, people_count, blankets_needed):
     return (
         "ठंड में कोई मदद का इंतज़ार कर रहा है।\n"
@@ -87,6 +100,23 @@ def volunteer_offer(area, landmark, people_count, blankets_needed):
 
 def reporter_assigned(volunteer_name):
     return f"अच्छी खबर: {volunteer_name} कंबल लेकर आ रहे हैं।"
+
+# ---- coordinator ----
+COORDINATOR_TOLD = "\nआपकी रिपोर्ट हमारे समन्वयक (coordinator) को भेज दी गई है।"
+
+
+def coordinator_alert(area, landmark, people_count, urgency):
+    return (
+        "⚠️ कोई स्वयंसेवक नहीं मिला। कृपया मदद भेजें।\n"
+        f"इलाका: {area or UNKNOWN_VALUE}\n"
+        f"पहचान की जगह: {landmark or UNKNOWN_VALUE}\n"
+        f"लोगों की संख्या: {people_count or UNKNOWN_VALUE}\n"
+        f"ज़रूरत: {URGENCY_HINDI.get(urgency, UNKNOWN_VALUE)}"
+    )
+
+
+def your_chat_id(chat_id):
+    return f"आपकी Telegram chat ID: {chat_id}"
 
 # ---- delivery ----
 BUTTON_DELIVERED = "कंबल पहुँचा दिया"

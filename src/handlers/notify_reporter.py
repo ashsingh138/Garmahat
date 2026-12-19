@@ -8,7 +8,7 @@ import os
 
 import boto3
 
-from common import messages, telegram
+from common import location, messages, telegram
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -28,7 +28,9 @@ def handler(event, context):
         _tell_everyone(request_id, event["chat_id"], messages.reporter_assigned(event["volunteer_name"]))
     elif notice == "UNFULFILLED":
         _set_status(request_id, "UNFULFILLED", only_if="SEARCHING")  # never overwrite an accepted request
-        _tell_everyone(request_id, event["chat_id"], messages.NO_VOLUNTEER)
+        # Say that the coordinator knows only if the alert really reached them.
+        told = _alert_coordinator(request_id)
+        _tell_everyone(request_id, event["chat_id"], messages.NO_VOLUNTEER + (messages.COORDINATOR_TOLD if told else ""))
     elif notice == "DELIVERED":
         _send_delivery_voice(request_id, event["chat_id"], event["volunteer_name"])
     elif notice == "DELIVERY_UNCONFIRMED":
@@ -37,6 +39,31 @@ def handler(event, context):
         _tell_everyone(request_id, event["chat_id"], messages.DELIVERY_UNCONFIRMED)
     else:
         raise ValueError(f"Unknown notice: {notice}")
+
+
+def _alert_coordinator(request_id: str) -> bool:
+    """Pass an unmatched report to a person, so it is not simply lost. True if it was delivered."""
+    coordinator = os.environ.get("COORDINATOR_CHAT_ID", "")
+    if not coordinator:
+        return False
+    try:
+        request = dynamodb.get_item(
+            TableName=os.environ["REQUESTS_TABLE"], Key={"request_id": {"S": request_id}}, ConsistentRead=True
+        ).get("Item", {})
+        telegram.send_message(
+            int(coordinator),
+            messages.coordinator_alert(
+                request.get("area", {}).get("S"),
+                request.get("landmark", {}).get("S"),
+                request.get("people_count", {}).get("N"),
+                request.get("urgency", {}).get("S"),
+            ),
+        )
+    except Exception:
+        logger.exception("Could not alert the coordinator about %s", request_id)
+        return False
+    location.send_pin(int(coordinator), request)
+    return True
 
 
 def _send_delivery_voice(request_id: str, chat_id: int, volunteer_name: str) -> None:

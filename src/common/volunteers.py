@@ -1,8 +1,9 @@
-"""The /volunteer command: parse "name, area, blankets" and save it."""
+"""Volunteer commands: /volunteer registers (one per Telegram account), /add adds blankets."""
 import os
 import time
 
 import boto3
+from botocore.exceptions import ClientError
 
 from common import messages
 from common.areas import normalize_area
@@ -32,7 +33,7 @@ def handle_volunteer_command(chat_id: int, text: str) -> str:
     if not parsed:
         return messages.VOLUNTEER_USAGE
     name, area, blankets = parsed
-    dynamodb.put_item(
+    saved = dynamodb.put_item(
         TableName=os.environ["VOLUNTEERS_TABLE"],
         Item={
             "chat_id": {"N": str(chat_id)},  # a Telegram user can only change their own record
@@ -42,5 +43,37 @@ def handle_volunteer_command(chat_id: int, text: str) -> str:
             "blankets": {"N": str(blankets)},
             "updated_at": {"N": str(int(time.time()))},
         },
+        ReturnValues="ALL_OLD",
     )
-    return messages.volunteer_saved(name, area, blankets)
+    reply = messages.volunteer_saved(name, area, blankets)
+    old = saved.get("Attributes")
+    # One account holds one volunteer, so say clearly when another person's record was replaced.
+    if isinstance(old, dict) and old["name"]["S"] != name:
+        reply += "\n\n" + messages.volunteer_replaced(old["name"]["S"], old["area"]["S"], old["blankets"]["N"])
+    return reply
+
+
+def handle_add_command(chat_id: int, text: str) -> str:
+    """'/add 10' adds to the stock in one atomic step, so an Accept at the same moment is not lost."""
+    parts = text.split()
+    if len(parts) != 2 or not parts[1].isdecimal() or not 0 < int(parts[1]) <= MAX_BLANKETS:
+        return messages.ADD_USAGE
+    added = int(parts[1])
+    try:
+        updated = dynamodb.update_item(
+            TableName=os.environ["VOLUNTEERS_TABLE"],
+            Key={"chat_id": {"N": str(chat_id)}},
+            UpdateExpression="SET blankets = blankets + :n, updated_at = :now",
+            ConditionExpression="attribute_exists(chat_id) AND blankets <= :limit",
+            ExpressionAttributeValues={
+                ":n": {"N": str(added)},
+                ":limit": {"N": str(MAX_BLANKETS - added)},
+                ":now": {"N": str(int(time.time()))},
+            },
+            ReturnValues="ALL_NEW",
+        )["Attributes"]
+    except ClientError as error:
+        if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
+        return messages.ADD_REFUSED
+    return messages.stock_added(updated["name"]["S"], added, updated["blankets"]["N"])

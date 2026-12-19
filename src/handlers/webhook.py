@@ -100,6 +100,10 @@ def _handle_update(update_id: int, update: dict) -> None:
         telegram.send_with_keyboard(chat_id, reply, messages.NO_KEYBOARD)
     elif text.startswith("/start"):
         telegram.send_message(chat_id, messages.WELCOME)
+    elif text.startswith("/myid"):  # used once, to set up the coordinator
+        telegram.send_message(chat_id, messages.your_chat_id(chat_id))
+    elif text.startswith("/add"):
+        telegram.send_message(chat_id, volunteers.handle_add_command(chat_id, text))
     elif text.startswith("/volunteer"):
         telegram.send_message(chat_id, volunteers.handle_volunteer_command(chat_id, text))
     elif text.startswith("/") or not text:

@@ -36,6 +36,11 @@ Parameters:
     Default: 21600
     MinValue: 60
     Description: How long a volunteer has to confirm delivery (default 6 hours) before the reporter is told it is unconfirmed
+  CoordinatorChatId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^-?[0-9]*$"
+    Description: Telegram chat id that is alerted when no volunteer is found (empty = no alert). Get it with /myid
   PollyVoiceId:
     Type: String
     Default: Kajal
@@ -379,6 +384,7 @@ Resources:
       Environment:
         Variables:
           POLLY_VOICE_ID: !Ref PollyVoiceId
+          COORDINATOR_CHAT_ID: !Ref CoordinatorChatId
       Policies:
         - Version: "2012-10-17"
           Statement:

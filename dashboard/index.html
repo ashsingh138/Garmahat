@@ -3,63 +3,191 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>गर्महाट एडमिन पैनल</title>
+<title>गर्महाट</title>
+<script>
+  // Set before the page is drawn, so there is no flash of the wrong colours.
+  document.documentElement.dataset.theme =
+    localStorage.getItem("theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+</script>
 <style>
-  :root { --bg:#f6f7f9; --card:#fff; --text:#1c2430; --muted:#5d6b7c; --line:#e1e5ea; --accent:#2457c5;
-          --open:#b26a00; --assigned:#2457c5; --delivered:#1b7f4b; --unfulfilled:#b3261e; --merged:#6b4fbb; --failed:#6b7280; }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg:#12161c; --card:#1b212a; --text:#e8ecf1; --muted:#9aa7b6; --line:#2b3440; --accent:#7da3f5;
-            --open:#e8a33d; --assigned:#7da3f5; --delivered:#4cc38a; --unfulfilled:#f2877f; --merged:#b39ef0; --failed:#9aa3af; }
-  }
-  * { box-sizing: border-box; }
+  :root { --bg:#f3f5fb; --card:#fff; --text:#1c2430; --muted:#66748a; --line:#e3e8f1; --accent:#3563e9;
+          --open:#d98200; --assigned:#3563e9; --delivered:#16995a; --unfulfilled:#d93f36; --merged:#7c56d9; --failed:#6b7280;
+          --shadow:0 6px 24px rgba(28,45,90,.08); }
+  :root[data-theme="dark"] { --bg:#0d1119; --card:#171d29; --text:#eaeef6; --muted:#95a2b8; --line:#262f40; --accent:#7da3f5;
+            --open:#f0ac45; --assigned:#7da3f5; --delivered:#4fcf92; --unfulfilled:#f58a82; --merged:#b9a3f5; --failed:#9aa3af;
+            --shadow:0 8px 28px rgba(0,0,0,.35); }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
   body { margin:0; font:15px/1.5 system-ui, "Noto Sans Devanagari", sans-serif; background:var(--bg); color:var(--text); }
-  main { max-width:1000px; margin:0 auto; padding:20px 16px 48px; }
-  h1 { font-size:22px; margin:0 0 4px; }
-  h2 { font-size:16px; margin:28px 0 10px; }
-  .sub { color:var(--muted); margin:0 0 18px; }
-  .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:10px; }
-  .tile { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; border-left:4px solid var(--c); }
-  .tile b { display:block; font-size:26px; line-height:1.1; }
+  main { max-width:1100px; margin:0 auto; padding:18px 16px 48px; }
+  svg { width:1em; height:1em; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; flex:none; }
+
+  header { position:relative; overflow:hidden; display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;
+           padding:22px 24px; border-radius:20px; color:#fff; box-shadow:var(--shadow);
+           background:linear-gradient(120deg,#1b2a6b,#3563e9 55%,#7c56d9); background-size:200% 200%; animation:drift 14s ease infinite; }
+  .brand { display:flex; align-items:center; gap:14px; position:relative; }
+  .logo { display:grid; place-items:center; width:52px; height:52px; border-radius:16px; background:rgba(255,255,255,.16); font-size:30px; }
+  .logo svg { animation:spin 18s linear infinite; }
+  h1 { font-size:24px; margin:0; line-height:1.3; }
+  .sub { display:flex; align-items:center; gap:8px; margin:2px 0 0; font-size:13px; opacity:.9; }
+  .sub::before { content:""; width:9px; height:9px; border-radius:50%; background:#6cf0ac; animation:pulse 1.8s infinite; flex:none; }
+  .sub.error { opacity:1; color:#ffd7d3; font-weight:600; }
+  .sub.error::before { background:#ff8a80; animation:none; }
+  .snow { position:absolute; inset:0; pointer-events:none; }
+  .snow span { position:absolute; top:-14px; width:6px; height:6px; border-radius:50%; background:#fff; opacity:.45; animation:fall 7s linear infinite; }
+  .snow span:nth-child(1) { left:8%; } .snow span:nth-child(2) { left:26%; animation-delay:2.1s; }
+  .snow span:nth-child(3) { left:45%; animation-delay:4.3s; } .snow span:nth-child(4) { left:63%; animation-delay:1.2s; }
+  .snow span:nth-child(5) { left:80%; animation-delay:3.4s; } .snow span:nth-child(6) { left:93%; animation-delay:5.5s; }
+
+  h2 { display:flex; align-items:center; gap:9px; font-size:16px; margin:30px 0 12px; }
+  h2 i { display:grid; place-items:center; width:30px; height:30px; border-radius:9px; font-size:17px; color:var(--accent);
+         background:color-mix(in srgb, var(--accent) 14%, transparent); }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-top:14px; }
+  .tile { position:relative; overflow:hidden; background:var(--card); border:1px solid var(--line); border-radius:16px; padding:16px;
+          box-shadow:var(--shadow); transition:transform .2s, border-color .2s; }
+  .tile:hover { transform:translateY(-4px); border-color:var(--c); }
+  .tile::after { content:""; position:absolute; right:-30px; top:-30px; width:96px; height:96px; border-radius:50%; background:var(--c); opacity:.09; }
+  .tile i { display:grid; place-items:center; width:38px; height:38px; border-radius:11px; font-size:21px; color:var(--c);
+            background:color-mix(in srgb, var(--c) 16%, transparent); margin-bottom:10px; }
+  .tile b { display:block; font-size:30px; line-height:1.1; font-variant-numeric:tabular-nums; }
   .tile span { color:var(--muted); font-size:13px; }
-  .box { background:var(--card); border:1px solid var(--line); border-radius:10px; overflow-x:auto; }
+  .bar { display:flex; height:12px; margin-top:14px; border-radius:99px; overflow:hidden; background:var(--line); }
+  .bar div { background:var(--c); width:0; transition:width .8s ease; }
+
+  .box { background:var(--card); border:1px solid var(--line); border-radius:16px; overflow-x:auto; box-shadow:var(--shadow); }
   table { width:100%; border-collapse:collapse; }
-  th, td { text-align:left; padding:9px 12px; border-bottom:1px solid var(--line); white-space:nowrap; }
-  th { color:var(--muted); font-weight:600; font-size:13px; }
+  th, td { text-align:left; padding:11px 14px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--muted); font-weight:600; font-size:12.5px; background:color-mix(in srgb, var(--accent) 6%, transparent); }
+  tbody tr { transition:background .15s; }
+  tbody tr:hover { background:color-mix(in srgb, var(--accent) 8%, transparent); }
   tr:last-child td { border-bottom:0; }
-  .tag { display:inline-block; padding:1px 9px; border-radius:99px; font-size:12.5px; border:1px solid var(--c); color:var(--c); }
-  .empty, .status { color:var(--muted); padding:14px; }
-  .error { color:var(--unfulfilled); }
-  tr.alert td { color:var(--unfulfilled); }
-  a { color:var(--accent); }
-  header { display:flex; justify-content:space-between; align-items:center; gap:12px; }
-  #lang { background:var(--card); color:var(--text); border:1px solid var(--line); }
-  form { display:grid; gap:10px; max-width:460px; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
-  input, button { font:inherit; padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--text); }
-  button { background:var(--accent); color:#fff; border:0; cursor:pointer; }
+  .tag { display:inline-flex; align-items:center; gap:6px; padding:2px 11px; border-radius:99px; font-size:12.5px; font-weight:600;
+         color:var(--c); background:color-mix(in srgb, var(--c) 15%, transparent); }
+  .meter { display:flex; align-items:center; gap:10px; }
+  .meter span { width:90px; height:7px; border-radius:99px; background:var(--line); overflow:hidden; }
+  .meter em { display:block; height:100%; border-radius:99px; background:linear-gradient(90deg,var(--accent),var(--merged)); }
+  .empty { display:flex; align-items:center; gap:8px; color:var(--muted); }
+  tr.alert td { color:var(--unfulfilled); background:color-mix(in srgb, var(--unfulfilled) 8%, transparent); }
+  a { display:inline-flex; align-items:center; gap:5px; color:var(--accent); font-weight:600; text-decoration:none; }
+  a:hover { text-decoration:underline; }
+
+  form { display:grid; gap:12px; max-width:460px; margin:28px auto; background:var(--card); border:1px solid var(--line);
+         border-radius:16px; padding:20px; box-shadow:var(--shadow); }
+  form label { display:grid; gap:4px; color:var(--muted); font-size:13px; }
+  input, button { font:inherit; padding:9px 13px; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--text); }
+  button { background:var(--accent); color:#fff; border:0; cursor:pointer; font-weight:600; transition:transform .15s, filter .15s; }
+  button:hover { transform:translateY(-2px); filter:brightness(1.08); }
+  #lang { position:relative; display:flex; align-items:center; gap:7px; background:rgba(255,255,255,.18); }
+
+  .top { display:flex; gap:10px; position:relative; }
+  .top button { display:flex; align-items:center; gap:7px; background:rgba(255,255,255,.18); }
+  .sub.idle::before { display:none; }
+  .hero { display:grid; grid-template-columns:1.1fr 1fr; gap:26px; align-items:center; margin-top:28px; animation:rise .5s ease both; }
+  .hero h2 { display:block; font-size:30px; line-height:1.35; margin:0 0 12px; }
+  .hero p { color:var(--muted); font-size:16px; margin:0 0 20px; }
+  .hero > svg { width:100%; height:auto; border-radius:20px; box-shadow:var(--shadow); stroke:none; }
+  .big { display:inline-flex; align-items:center; gap:8px; padding:12px 22px; font-size:16px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:12px; margin-top:14px; animation:rise .6s .15s ease both; }
+  .cards .tile { --c:var(--accent); }
+  .cards .tile strong { display:block; margin-bottom:4px; }
+  .float { animation:float 4s ease-in-out infinite; }
+  .wave rect { animation:wave 1.2s ease-in-out infinite; transform-origin:center; transform-box:fill-box; }
+  .wave rect:nth-child(2n) { animation-delay:.3s; } .wave rect:nth-child(3n) { animation-delay:.6s; }
+  .route { stroke-dasharray:7 9; animation:dash 1.4s linear infinite; }
+  @keyframes float { 50% { transform:translateY(-8px); } }
+  @keyframes wave { 50% { transform:scaleY(.45); } }
+  @keyframes dash { to { stroke-dashoffset:-32; } }
+  @media (max-width:760px) { .hero { grid-template-columns:1fr; } .hero h2 { font-size:24px; } }
+
+  /* Entry animation plays once, not on every 10 second refresh. */
+  #content.enter > * { animation:rise .5s ease both; }
+  #content.enter > :nth-child(n+4) { animation-delay:.12s; }
+  #content.enter > :nth-child(n+7) { animation-delay:.24s; }
+  @keyframes rise { from { opacity:0; transform:translateY(14px); } }
+  @keyframes drift { 50% { background-position:100% 50%; } }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  @keyframes pulse { 0% { box-shadow:0 0 0 0 rgba(108,240,172,.7); } 70%, 100% { box-shadow:0 0 0 9px rgba(108,240,172,0); } }
+  @keyframes fall { to { transform:translate(24px,140px); opacity:0; } }
+  @media (prefers-reduced-motion: reduce) { * { animation:none !important; transition:none !important; } .snow { display:none; } }
 </style>
 </head>
 <body>
 <main>
-  <header><h1 data-t="title">गर्महाट एडमिन पैनल</h1><button type="button" id="lang">English</button></header>
-  <p class="sub" id="status">लोड हो रहा है…</p>
+  <header>
+    <div class="snow" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></div>
+    <div class="brand">
+      <div class="logo"><i data-icon="snow"></i></div>
+      <div><h1 data-t="title">गर्महाट</h1><p class="sub" id="status">लोड हो रहा है…</p></div>
+    </div>
+    <div class="top">
+      <button type="button" id="logout" hidden><span data-t="logout"></span></button>
+      <button type="button" id="theme"></button>
+      <button type="button" id="lang"><i data-icon="globe"></i><span id="langName">English</span></button>
+    </div>
+  </header>
+
+  <section id="home" hidden>
+    <div class="hero">
+      <div>
+        <h2 data-t="homeHeading"></h2>
+        <p data-t="homeText"></p>
+        <button type="button" class="big" id="toLogin"><i data-icon="users"></i><span data-t="login"></span></button>
+      </div>
+      <svg viewBox="0 0 480 320" role="img" aria-label="Voice note to blanket delivery">
+        <rect width="480" height="320" fill="#141d45"/>
+        <circle cx="405" cy="62" r="28" fill="#ffe9a8"/><circle cx="394" cy="54" r="26" fill="#141d45"/>
+        <circle cx="40" cy="40" r="2" fill="#fff" opacity=".6"/><circle cx="120" cy="70" r="3" fill="#fff" opacity=".6"/><circle cx="200" cy="30" r="2" fill="#fff" opacity=".6"/><circle cx="260" cy="95" r="2" fill="#fff" opacity=".6"/><circle cx="330" cy="50" r="3" fill="#fff" opacity=".6"/><circle cx="440" cy="120" r="2" fill="#fff" opacity=".6"/><circle cx="400" cy="190" r="3" fill="#fff" opacity=".6"/><circle cx="230" cy="160" r="2" fill="#fff" opacity=".6"/><circle cx="30" cy="120" r="2" fill="#fff" opacity=".6"/>
+        <path d="M0 250h50v-70h55v70h40v-40h45v40h60v-95h50v95h45v-55h55v55h80v70H0z" fill="#222d5e"/>
+        <rect y="262" width="480" height="58" fill="#2c3870"/>
+        <path class="route" d="M135 205C190 285 290 170 345 232" fill="none" stroke="#ffd479" stroke-width="4" stroke-linecap="round"/>
+        <g class="float">
+          <rect x="66" y="105" width="110" height="122" rx="18" fill="#fff"/>
+          <rect x="78" y="128" width="86" height="76" rx="14" fill="#eef2ff"/>
+          <g class="wave"><rect x="92" y="159" width="5" height="14" rx="2.5" fill="#7da3f5"/><rect x="101" y="151" width="5" height="30" rx="2.5" fill="#7da3f5"/><rect x="110" y="144" width="5" height="44" rx="2.5" fill="#7da3f5"/><rect x="119" y="155" width="5" height="22" rx="2.5" fill="#7da3f5"/><rect x="128" y="147" width="5" height="38" rx="2.5" fill="#7da3f5"/><rect x="137" y="157" width="5" height="18" rx="2.5" fill="#7da3f5"/><rect x="146" y="152" width="5" height="28" rx="2.5" fill="#7da3f5"/></g>
+          <circle cx="121" cy="216" r="6" fill="#3563e9"/>
+        </g>
+        <g class="float" style="animation-delay:2s">
+          <rect x="325" y="238" width="112" height="24" rx="10" fill="#d93f36"/>
+          <rect x="331" y="214" width="100" height="24" rx="10" fill="#f0ac45"/>
+          <rect x="337" y="190" width="88" height="24" rx="10" fill="#4fcf92"/>
+          <path d="M381 180s-18-11-18-24a9 9 0 0118-4 9 9 0 0118 4c0 13-18 24-18 24z" fill="#ff8a80"/>
+        </g>
+      </svg>
+    </div>
+    <h2><i data-icon="truck"></i><span data-t="howTitle"></span></h2>
+    <div class="cards">
+      <div class="tile"><i data-icon="mic"></i><strong data-t="step1T"></strong><span data-t="step1D"></span></div>
+      <div class="tile"><i data-icon="chart"></i><strong data-t="step2T"></strong><span data-t="step2D"></span></div>
+      <div class="tile"><i data-icon="assigned"></i><strong data-t="step3T"></strong><span data-t="step3D"></span></div>
+      <div class="tile"><i data-icon="heart"></i><strong data-t="step4T"></strong><span data-t="step4D"></span></div>
+    </div>
+    <h2><i data-icon="delivered"></i><span data-t="trustTitle"></span></h2>
+    <div class="cards">
+      <div class="tile"><i data-icon="blanket"></i><strong data-t="trust1T"></strong><span data-t="trust1D"></span></div>
+      <div class="tile"><i data-icon="unfulfilled"></i><strong data-t="trust2T"></strong><span data-t="trust2D"></span></div>
+      <div class="tile"><i data-icon="pin"></i><strong data-t="trust3T"></strong><span data-t="trust3D"></span></div>
+    </div>
+  </section>
 
   <form id="setup" hidden>
-    <label>API URL <input id="api" placeholder="https://….execute-api.ap-south-1.amazonaws.com/dashboard"></label>
+    <label id="apiRow">API URL <input id="api" placeholder="https://….execute-api.ap-south-1.amazonaws.com/dashboard"></label>
     <label><span data-t="keyLabel">Dashboard key</span> <input id="key" type="password"></label>
     <button data-t="open">खोलें</button>
+    <button type="button" id="back" data-t="back"></button>
   </form>
 
   <div id="content" hidden>
     <div class="tiles" id="totals"></div>
-    <h2 data-t="hStatus">अनुरोधों की स्थिति</h2>
+    <h2><i data-icon="chart"></i><span data-t="hStatus">अनुरोधों की स्थिति</span></h2>
     <div class="tiles" id="tiles"></div>
-    <h2 data-t="hOngoing">अभी चल रहे काम</h2>
+    <div class="bar" id="bar"></div>
+    <h2><i data-icon="truck"></i><span data-t="hOngoing">अभी चल रहे काम</span></h2>
     <div class="box"><table><thead><tr><th data-t="since">कब से</th><th data-t="area">इलाका</th><th data-t="landmark">पहचान की जगह</th><th data-t="people">लोग</th><th data-t="status">स्थिति</th><th data-t="volunteer">स्वयंसेवक</th><th data-t="map">नक्शा</th></tr></thead><tbody id="ongoing"></tbody></table></div>
-    <h2 data-t="hAreas">इलाके: कवरेज और माँग</h2>
+    <h2><i data-icon="pin"></i><span data-t="hAreas">इलाके: कवरेज और माँग</span></h2>
     <div class="box"><table><thead><tr><th data-t="area">इलाका</th><th data-t="volunteer">स्वयंसेवक</th><th data-t="blanketsLeft">बचे कंबल</th><th data-t="totalRequests">कुल अनुरोध</th><th data-t="pending">बाकी</th><th data-t="deliveredCount">पहुँचाए गए</th></tr></thead><tbody id="areas"></tbody></table></div>
-    <h2 data-t="hVolunteers">स्वयंसेवक और स्टॉक</h2>
+    <h2><i data-icon="users"></i><span data-t="hVolunteers">स्वयंसेवक और स्टॉक</span></h2>
     <div class="box"><table><thead><tr><th data-t="name">नाम</th><th data-t="area">इलाका</th><th data-t="blanketsLeft">बचे कंबल</th><th data-t="activeTasks">अभी के काम</th><th data-t="deliveredCount">पहुँचाए गए</th></tr></thead><tbody id="volunteers"></tbody></table></div>
-    <h2 data-t="hRequests">सभी अनुरोध</h2>
+    <h2><i data-icon="list"></i><span data-t="hRequests">सभी अनुरोध</span></h2>
     <div class="box"><table><thead><tr><th data-t="time">समय</th><th data-t="area">इलाका</th><th data-t="landmark">पहचान की जगह</th><th data-t="people">लोग</th><th data-t="urgency">ज़रूरत</th><th data-t="status">स्थिति</th><th data-t="volunteer">स्वयंसेवक</th><th data-t="extraReports">जुड़ी रिपोर्ट</th></tr></thead><tbody id="requests"></tbody></table></div>
   </div>
 </main>
@@ -68,7 +196,18 @@
 // Page texts in both languages. Data such as area names stays as it was reported.
 const TEXT = {
   hi: {
-    title: "गर्महाट एडमिन पैनल", other: "English", locale: "hi-IN", loading: "लोड हो रहा है…", keyLabel: "Dashboard key", open: "खोलें",
+    login: "एडमिन लॉगिन", back: "होम", logout: "लॉग आउट", tagline: "ठंड में किसी को देखें, तो बस बोल दें",
+    homeHeading: "कोई ठंड में सो रहा है? किसे बताएँ, यह अब सोचना नहीं पड़ेगा।",
+    homeText: "Telegram पर गर्महाट बॉट को हिंदी में वॉइस नोट भेजें। गर्महाट इलाके के स्वयंसेवक से कंबल पहुँचाने को पूछता है और आपको खबर देता है।",
+    howTitle: "कैसे काम करता है", trustTitle: "हमारे वादे",
+    step1T: "1. बोलें", step1D: "हिंदी वॉइस नोट में इलाका और पास की पहचान बताएँ।",
+    step2T: "2. समझें", step2D: "आवाज़ से इलाका, जगह और लोगों की संख्या निकाली जाती है।",
+    step3T: "3. जोड़ें", step3D: "पास के स्वयंसेवक को पूछा जाता है। मना करने पर अगले को।",
+    step4T: "4. पहुँचाएँ", step4D: "कंबल पहुँचने पर आपको हिंदी में आवाज़ संदेश मिलता है।",
+    trust1T: "फ़ोटो नहीं", trust1D: "किसी का चेहरा या फ़ोटो नहीं रखा जाता।",
+    trust2T: "झूठी सफलता नहीं", trust2D: "मदद न मिले तो साफ़ बताया जाता है।",
+    trust3T: "लोकेशन आपकी मर्ज़ी से", trust3D: "सिर्फ़ मदद करने वाले स्वयंसेवक या समन्वयक को मिलती है।",
+    title: "गर्महाट", other: "English", locale: "hi-IN", loading: "लोड हो रहा है…", keyLabel: "Dashboard key", open: "खोलें",
     hStatus: "अनुरोधों की स्थिति", hOngoing: "अभी चल रहे काम", hAreas: "इलाके: कवरेज और माँग", hVolunteers: "स्वयंसेवक और स्टॉक", hRequests: "सभी अनुरोध",
     since: "कब से", area: "इलाका", landmark: "पहचान की जगह", people: "लोग", status: "स्थिति", volunteer: "स्वयंसेवक", map: "नक्शा",
     blanketsLeft: "बचे कंबल", totalRequests: "कुल अनुरोध", pending: "बाकी", deliveredCount: "पहुँचाए गए", name: "नाम",
@@ -82,7 +221,18 @@ const TEXT = {
     updated: "हर 10 सेकंड में अपने-आप अपडेट · आख़िरी बार", noData: "डेटा नहीं मिला:",
   },
   en: {
-    title: "Garmahat Admin Panel", other: "हिंदी", locale: "en-IN", loading: "Loading…", keyLabel: "Dashboard key", open: "Open",
+    login: "Admin login", back: "Home", logout: "Log out", tagline: "See someone out in the cold? Just say so",
+    homeHeading: "Someone is sleeping in the cold? You no longer have to wonder whom to tell.",
+    homeText: "Send a Hindi voice note to the Garmahat bot on Telegram. Garmahat asks a volunteer in that area to take a blanket, and keeps you informed.",
+    howTitle: "How it works", trustTitle: "Our promises",
+    step1T: "1. Speak", step1D: "Say the area and a nearby landmark in a Hindi voice note.",
+    step2T: "2. Understand", step2D: "Area, place and number of people are picked out of the speech.",
+    step3T: "3. Match", step3D: "A volunteer in the area is asked. If they decline, the next one.",
+    step4T: "4. Deliver", step4D: "When the blanket arrives, you get a Hindi voice message.",
+    trust1T: "No photos", trust1D: "No faces or photos are stored.",
+    trust2T: "No fake success", trust2D: "If help is not found, you are told plainly.",
+    trust3T: "Location is your choice", trust3D: "Only the helping volunteer or the coordinator receives it.",
+    title: "Garmahat", other: "हिंदी", locale: "en-IN", loading: "Loading…", keyLabel: "Dashboard key", open: "Open",
     hStatus: "Request status", hOngoing: "Ongoing work", hAreas: "Areas: coverage and demand", hVolunteers: "Volunteers and stock", hRequests: "All requests",
     since: "Since", area: "Area", landmark: "Landmark", people: "People", status: "Status", volunteer: "Volunteer", map: "Map",
     blanketsLeft: "Blankets left", totalRequests: "Total requests", pending: "Pending", deliveredCount: "Delivered", name: "Name",
@@ -114,21 +264,91 @@ function row(table, cells) {
 }
 function setStatus(message, isError) { const s = $("status"); s.textContent = message; s.className = "sub" + (isError ? " error" : ""); }
 
+// Small line icons, drawn here so the page needs no outside files.
+const ICONS = {
+  sun: "M12 8a4 4 0 100 8 4 4 0 000-8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19",
+  moon: "M20 14A8 8 0 0110 4a8 8 0 1010 10z",
+  mic: "M12 3a3 3 0 00-3 3v5a3 3 0 006 0V6a3 3 0 00-3-3zM5 11a7 7 0 0014 0M12 18v3",
+  snow: "M12 2v20M4 7l16 10M20 7L4 17M9 3l3 3 3-3M9 21l3-3 3 3",
+  globe: "M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18",
+  users: "M9 11a4 4 0 100-8 4 4 0 000 8zM2 21c0-4 3-6 7-6s7 2 7 6M16 3a4 4 0 010 8M18 15c3 0 4 3 4 6",
+  blanket: "M4 5h16v14H4zM4 10h16M4 15h16M9 5v14",
+  heart: "M12 20s-8-5-8-11a4 4 0 018-2 4 4 0 018 2c0 6-8 11-8 11z",
+  clock: "M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l4 2",
+  wait: "M6 3h12M6 21h12M8 3c0 5 8 5 8 9s-8 4-8 9M16 3c0 5-8 5-8 9",
+  open: "M12 3a9 9 0 100 18 9 9 0 000-18zM12 8v5M12 16v.5",
+  assigned: "M10 11a4 4 0 100-8 4 4 0 000 8zM3 21c0-4 3-6 7-6M14 17l2 2 4-4",
+  delivered: "M12 3a9 9 0 100 18 9 9 0 000-18zM8 12l3 3 5-6",
+  unfulfilled: "M12 3a9 9 0 100 18 9 9 0 000-18zM9 9l6 6M15 9l-6 6",
+  merged: "M6 3v6c0 3 6 3 6 6v6M18 3v6c0 3-6 3-6 6",
+  failed: "M12 3l10 18H2zM12 10v5M12 18v.5",
+  chart: "M4 20V10M10 20V4M16 20v-7M22 20H2",
+  truck: "M2 6h11v11H2zM13 10h5l3 4v3h-8M6 19a2 2 0 100-4 2 2 0 000 4zM17 19a2 2 0 100-4 2 2 0 000 4z",
+  pin: "M12 21s7-6 7-12a7 7 0 00-14 0c0 6 7 12 7 12zM12 11a2 2 0 100-4 2 2 0 000 4z",
+  list: "M8 6h13M8 12h13M8 18h13M3 6h.5M3 12h.5M3 18h.5",
+};
+function icon(name) {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg"), path = document.createElementNS(NS, "path");
+  svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true");
+  path.setAttribute("d", ICONS[name]); svg.append(path);
+  return svg;
+}
+document.querySelectorAll("[data-icon]").forEach((node) => node.append(icon(node.dataset.icon)));
+
+const shown = {};   // last number on each card, so only real changes count up
+function countUp(node, key, value) {
+  const from = shown[key] ?? 0;
+  shown[key] = value;
+  if (typeof value !== "number" || from === value) { node.textContent = value; return; }
+  const start = performance.now();
+  const step = (now) => {
+    const part = Math.min((now - start) / 700, 1);
+    node.textContent = Math.round(from + (value - from) * part);
+    if (part < 1) requestAnimationFrame(step);
+  };
+  node.textContent = from;
+  requestAnimationFrame(step);
+  setTimeout(() => { node.textContent = value; }, 800);   // correct even if the animation is paused
+}
+
 function tiles(id, list) {
-  $(id).replaceChildren(...list.map(([label, value, color]) => {
+  $(id).replaceChildren(...list.map(([label, value, color, name], index) => {
     const tile = el("div", null, { "--c": `var(${color})` }); tile.className = "tile";
-    tile.append(el("b", value), el("span", label));
+    const badge = el("i"), number = el("b");
+    badge.append(icon(name));
+    countUp(number, id + index, value);
+    tile.append(badge, number, el("span", label));
     return tile;
   }));
 }
+// One strip showing how all requests are split between the statuses.
+function statusBar(summary) {
+  const total = Object.values(summary).reduce((a, b) => a + b, 0);
+  const bar = $("bar");
+  if (!bar.children.length) {
+    bar.append(...Object.values(GROUP_COLORS).map((color) => el("div", null, { "--c": `var(${color})` })));
+  }
+  requestAnimationFrame(() => Object.keys(GROUP_COLORS).forEach((group, i) => {
+    bar.children[i].style.width = total ? `${(100 * (summary[group] ?? 0)) / total}%` : "0";
+    bar.children[i].title = `${tr("groups")[group]}: ${summary[group] ?? 0}`;
+  }));
+}
+function meter(value, max) {
+  const box = el("div"), track = el("span"); box.className = "meter";
+  track.append(el("em", null, { width: `${max ? (100 * value) / max : 0}%` }));
+  box.append(el("b", value), track);
+  return box;
+}
 function statusTag(group) {
   const label = tr("groups")[group], color = GROUP_COLORS[group];
-  const tag = el("span", label, { "--c": `var(${color})` }); tag.className = "tag";
+  const tag = el("span", null, { "--c": `var(${color})` }); tag.className = "tag";
+  tag.append(icon(group), label);
   return tag;
 }
 function mapLink(url) {
   if (!url || !url.startsWith("https://www.google.com/maps?")) return null;
-  const link = el("a", tr("openMap")); link.href = url; link.target = "_blank"; link.rel = "noopener noreferrer";
+  const link = el("a"); link.append(icon("pin"), tr("openMap")); link.href = url; link.target = "_blank"; link.rel = "noopener noreferrer";
   return link;
 }
 function fill(id, items, cells, emptyText, isAlert) {
@@ -137,46 +357,76 @@ function fill(id, items, cells, emptyText, isAlert) {
     row(body, cells(item));
     if (isAlert && isAlert(item)) body.lastChild.className = "alert";
   });
-  if (!items.length) row(body, [el("span", emptyText)]);
+  if (!items.length) {
+    const empty = el("div"); empty.className = "empty"; empty.append(icon("snow"), emptyText);
+    const tr_ = document.createElement("tr"), td = document.createElement("td");
+    td.colSpan = body.parentElement.tHead.rows[0].cells.length; td.append(empty); tr_.append(td); body.append(tr_);
+  }
 }
 const time = (seconds) => new Date(seconds * 1000).toLocaleString(tr("locale"));
 
 function render(data) {
   const t = data.totals;
   tiles("totals", [
-    [tr("volunteers"), t.volunteers, "--assigned"], [tr("blanketsLeft"), t.blankets, "--assigned"],
-    [tr("peopleHelped"), t.people_helped, "--delivered"], [tr("peopleWaiting"), t.people_waiting, "--open"],
-    [tr("avgMinutes"), t.avg_delivery_minutes ?? "—", "--merged"],
+    [tr("volunteers"), t.volunteers, "--assigned", "users"], [tr("blanketsLeft"), t.blankets, "--assigned", "blanket"],
+    [tr("peopleHelped"), t.people_helped, "--delivered", "heart"], [tr("peopleWaiting"), t.people_waiting, "--open", "wait"],
+    [tr("avgMinutes"), t.avg_delivery_minutes ?? "—", "--merged", "clock"],
   ]);
-  tiles("tiles", Object.entries(GROUP_COLORS).map(([group, color]) => [tr("groups")[group], data.summary[group] ?? 0, color]));
+  tiles("tiles", Object.entries(GROUP_COLORS).map(([group, color]) => [tr("groups")[group], data.summary[group] ?? 0, color, group]));
+
+  statusBar(data.summary);
 
   fill("ongoing", data.requests.filter((r) => r.group === "open" || r.group === "assigned"),
     (r) => [time(r.created_at), r.area, r.landmark, r.people_count, statusTag(r.group), r.volunteer, mapLink(r.map_url)],
     tr("noOngoing"));
   // A row turns red when requests are waiting but nobody there has blankets.
-  fill("areas", data.areas, (a) => [a.area, a.volunteers, a.blankets, a.requests, a.open, a.delivered],
+  const most = Math.max(...data.areas.map((a) => a.blankets), 0);
+  fill("areas", data.areas, (a) => [a.area, a.volunteers, meter(a.blankets, most), a.requests, a.open, a.delivered],
     tr("noAreas"), (a) => a.open > 0 && a.blankets === 0);
   fill("volunteers", data.volunteers, (v) => [v.name, v.area, v.blankets, v.active, v.delivered], tr("noVolunteers"));
   fill("requests", data.requests, (r) => [
     time(r.created_at), r.area, r.landmark, r.people_count, tr("urgencies")[r.urgency] ?? "—", statusTag(r.group),
     r.volunteer, r.extra_reports || "—",
   ], tr("noRequests"));
-  $("content").hidden = false;
+  if ($("content").hidden) {
+    $("content").hidden = false;
+    $("content").classList.add("enter");
+    setTimeout(() => $("content").classList.remove("enter"), 1200);
+  }
+}
+
+// deploy_dashboard.py writes the real address here, so login only needs the key.
+const API_URL = "__API_URL__";
+const builtInApi = API_URL.startsWith("https://") ? API_URL : "";
+let view = "home";   // what a visitor without a key sees: "home" or "login"
+
+function showSignedOut() {
+  $("content").hidden = true;
+  $("logout").hidden = true;
+  $("home").hidden = view !== "home";
+  $("setup").hidden = view !== "login";
+  setStatus(view === "home" ? tr("tagline") : tr("enter"));
+  $("status").classList.add("idle");
 }
 
 async function refresh() {
-  const api = sessionStorage.getItem("api"), key = sessionStorage.getItem("key");
-  if (!api || !key) { $("setup").hidden = false; setStatus(tr("enter")); return; }
+  // A built-in address always wins, so a crafted link cannot send the key somewhere else.
+  const api = builtInApi || sessionStorage.getItem("api"), key = sessionStorage.getItem("key");
+  if (!api || !key) { showSignedOut(); return; }
   $("setup").hidden = true;
+  $("home").hidden = true;
+  $("logout").hidden = false;
   try {
     const response = await fetch(api, { headers: { "x-dashboard-key": key } });
     if (response.status === 401) { sessionStorage.removeItem("key"); throw new Error(tr("wrongKey")); }
     if (!response.ok) throw new Error(tr("serverError") + " " + response.status);
-    render(await response.json());
+    const data = await response.json();
+    if (!sessionStorage.getItem("key")) return;   // logged out while loading
+    render(data);
     setStatus(tr("updated") + " " + new Date().toLocaleTimeString(tr("locale")));
   } catch (error) {
     setStatus(tr("noData") + " " + error.message, true);   // shown honestly, old data stays visible
-    if (!sessionStorage.getItem("key")) $("setup").hidden = false;
+    if (!sessionStorage.getItem("key")) { $("setup").hidden = false; $("content").hidden = true; $("logout").hidden = true; view = "login"; }
   }
 }
 
@@ -194,7 +444,7 @@ function applyLanguage() {
   document.documentElement.lang = lang;
   document.title = tr("title");
   document.querySelectorAll("[data-t]").forEach((node) => { node.textContent = tr(node.dataset.t); });
-  $("lang").textContent = tr("other");   // the button names the language you can switch to
+  $("langName").textContent = tr("other");   // the button names the language you can switch to
 }
 $("lang").addEventListener("click", () => {
   lang = lang === "hi" ? "en" : "hi";
@@ -203,6 +453,24 @@ $("lang").addEventListener("click", () => {
   setStatus(tr("loading"));
   refresh();
 });
+// The button shows the theme you can switch to.
+function showThemeButton() {
+  const dark = document.documentElement.dataset.theme === "dark";
+  $("theme").replaceChildren(icon(dark ? "sun" : "moon"));
+  $("theme").setAttribute("aria-label", dark ? "Light mode" : "Dark mode");
+  $("theme").title = dark ? "Light mode" : "Dark mode";
+}
+$("theme").addEventListener("click", () => {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  localStorage.setItem("theme", next);
+  showThemeButton();
+});
+showThemeButton();
+$("apiRow").hidden = Boolean(builtInApi);
+$("toLogin").addEventListener("click", () => { view = "login"; showSignedOut(); $("key").focus(); });
+$("back").addEventListener("click", () => { view = "home"; showSignedOut(); });
+$("logout").addEventListener("click", () => { sessionStorage.removeItem("key"); $("key").value = ""; view = "home"; showSignedOut(); });
 applyLanguage();
 refresh(); setInterval(refresh, 10000);
 </script>

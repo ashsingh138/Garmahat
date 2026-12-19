@@ -114,7 +114,11 @@ def _totals(items: list, volunteers: list) -> dict:
 def _volunteer_rows(volunteers: list, items: list) -> list:
     rows = []
     for volunteer in volunteers:
-        mine = [i for i in items if i.get("volunteer_chat_id") == volunteer["chat_id"]]
+        # Match the name too: an account that registered someone else must not inherit their deliveries.
+        mine = [
+            i for i in items
+            if i.get("volunteer_chat_id") == volunteer["chat_id"] and i.get("volunteer_name") == volunteer.get("name")
+        ]
         statuses = [i.get("status", {}).get("S") for i in mine]
         rows.append({
             "name": _first_name(volunteer.get("name", {}).get("S", "")),

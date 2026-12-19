@@ -91,6 +91,18 @@ sent.clear(); telegram.send_message=lambda c,t,b=None: sent.append((c,t))
 nr.handler({"notice":"MERGED","request_id":"q","chat_id":9,"primary_status":"ASSIGNED"},None); assert sent==[(9,messages.MERGED_WHILE_ASSIGNED)]
 nr.handler({"notice":"MERGED","request_id":"q","chat_id":9,"primary_status":"SEARCHING"},None); assert sent[-1]==(9,messages.MERGED_WHILE_SEARCHING)
 
+# ---- coordinator: told when nobody is found; reporter told only if the alert arrived ----
+nr.dynamodb.get_item.return_value={"Item":{"reporter_chat_id":{"N":"1"},"area":{"S":"सेक्टर 62"},"people_count":{"N":"1"}}}
+os.environ["COORDINATOR_CHAT_ID"]="42"; sent.clear()
+nr.handler({"notice":"UNFULFILLED","request_id":"q","chat_id":1},None)
+assert sent[0][0]==42 and "सेक्टर 62" in sent[0][1] and sent[1]==(1,messages.NO_VOLUNTEER+messages.COORDINATOR_TOLD)
+def no_coordinator(c,t,b=None):
+    if c==42: raise telegram.TelegramError("blocked")
+    sent.append((c,t))
+telegram.send_message=no_coordinator; sent.clear()
+nr.handler({"notice":"UNFULFILLED","request_id":"q","chat_id":1},None); assert sent==[(1,messages.NO_VOLUNTEER)]
+del os.environ["COORDINATOR_CHAT_ID"]
+
 # ---- dashboard ----
 telegram._parameter_cache["dk"]=("KEY",time.time()+1e6)
 def call(key): return da.handler({"headers":({"x-dashboard-key":key} if key is not None else {})},None)

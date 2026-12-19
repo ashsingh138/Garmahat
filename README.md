@@ -181,7 +181,7 @@ You need: an AWS account with Bedrock access in `ap-south-1`, the AWS CLI, the S
    ```powershell
    python scripts/deploy_dashboard.py
    ```
-   Open the printed address once with `/?api=<DashboardApiUrl>&key=<your dashboard key>`.
+   Open the printed address. It shows a home page about the project; click **Admin login** and enter your dashboard key. The script writes the API address into the page, and the key is never stored in it.
 
 ---
 
@@ -203,6 +203,7 @@ You need: an AWS account with Bedrock access in `ap-south-1`, the AWS CLI, the S
 - **Bedrock access:** extraction depends on Bedrock being enabled for the AWS account. While it is not, the system can run in `demo` mode, which uses fixed sample details and says so to the reporter. It does not analyse the voice note.
 - **Area names:** matching works on normalised text ("सेक्टर 15" = "सेक्टर १५" = "सेक्टर पंद्रह" = "सेक्टर फिफ्टीन"; numbers above 99 are not converted). The same place written in Hindi and in English letters will not match. Use consistent names when registering volunteers.
 - **Location:** sharing works from the Telegram phone app, after the voice note. It helps the volunteer find the place; matching still uses the area name.
+- **Coordinator:** when no volunteer is found, the report (with the location, if shared) is sent to one Telegram account set by `CoordinatorChatId` (the person sends `/myid` to the bot to get it). The reporter is told only if the alert was delivered.\n- **Volunteers:** one Telegram account is one volunteer; registering again replaces the record. `/add 10` adds blankets to the stock.
 - **Stock:** blankets are reserved when a volunteer accepts. They are not returned if the delivery never happens.
 - **Merging:** two reports made at nearly the same instant, before either is saved, can both survive. A merged report does not raise the number of blankets already reserved.
 - **Late delivery:** a Delivered tap after the delivery timeout is refused, to keep the records consistent with what the reporter was told.
