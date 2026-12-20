@@ -118,6 +118,23 @@ def coordinator_alert(area, landmark, people_count, urgency):
 def your_chat_id(chat_id):
     return f"आपकी Telegram chat ID: {chat_id}"
 
+# ---- did it arrive? ----
+BUTTON_YES = "हाँ, पहुँच गया"
+BUTTON_NO = "नहीं पहुँचा"
+ASK_CONFIRM = "क्या कंबल सच में पहुँच गए? अगर आप देख सकते हैं, तो बताएँ।"
+CONFIRM_YES = "धन्यवाद! आपने पुष्टि की कि कंबल पहुँच गए।"
+CONFIRM_NO = "बताने के लिए धन्यवाद। हमने इसे जाँच के लिए दर्ज कर लिया है।"
+CONFIRM_CLOSED = "इस अनुरोध का जवाब पहले ही दर्ज हो चुका है।"
+
+
+def complaint_alert(area, landmark, volunteer_name):
+    return (
+        "🔴 रिपोर्ट करने वाले के अनुसार कंबल नहीं पहुँचे। कृपया जाँच करें।\n"
+        f"इलाका: {area or UNKNOWN_VALUE}\n"
+        f"पहचान की जगह: {landmark or UNKNOWN_VALUE}\n"
+        f"स्वयंसेवक: {volunteer_name or UNKNOWN_VALUE}"
+    )
+
 # ---- delivery ----
 BUTTON_DELIVERED = "कंबल पहुँचा दिया"
 DELIVERY_RECORDED = "दर्ज हो गया। आपकी सेवा के लिए धन्यवाद!"
@@ -132,6 +149,7 @@ VOICE_UNAVAILABLE = "(आवाज़ संदेश नहीं बन सक
 def delivery_prompt(area, landmark):
     return (
         "कंबल पहुँचाने के बाद नीचे का बटन दबाएँ।\n"
+        "(वैकल्पिक: 📎 → Location → Share Live Location भेजें, ताकि समन्वयक आपकी मदद कर सके।)\n"
         f"इलाका: {area}\n"
         f"पहचान की जगह: {landmark or UNKNOWN_VALUE}"
     )

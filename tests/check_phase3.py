@@ -80,7 +80,7 @@ def cb(data,uid=5): return {"id":"cbid","from":{"id":uid},"data":data,"message":
 oa.handle_callback(cb("a:o1"))
 items=oa.dynamodb.transact_write_items.call_args.kwargs["TransactItems"]
 assert len(items)==3
-assert "blankets >= :n" in items[2]["Update"]["ConditionExpression"] and "SET blankets = blankets - :n"==items[2]["Update"]["UpdateExpression"]
+assert "blankets >= :n" in items[2]["Update"]["ConditionExpression"] and "SET blankets = blankets - :n, on_task_until = :until"==items[2]["Update"]["UpdateExpression"]
 assert "attribute_not_exists(volunteer_chat_id)" in items[1]["Update"]["ConditionExpression"]
 assert "expires_at > :now" in items[0]["Update"]["ConditionExpression"]
 out=json.loads(oa.stepfunctions.send_task_success.call_args.kwargs["output"]); assert out=={"decision":"ACCEPTED","volunteer_name":"रवि"}

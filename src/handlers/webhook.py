@@ -8,7 +8,7 @@ import time
 import boto3
 from botocore.exceptions import ClientError
 
-from common import location, messages, offer_actions, telegram, volunteers
+from common import location, messages, offer_actions, telegram, tracking, volunteers
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -82,7 +82,18 @@ def _forget_update(update_id: int) -> None:
 
 def _handle_update(update_id: int, update: dict) -> None:
     if "callback_query" in update:
-        offer_actions.handle_callback(update["callback_query"])
+        callback = update["callback_query"]
+        if callback.get("data", "").startswith(("y:", "n:")):
+            tracking.handle_confirmation(callback)
+        else:
+            offer_actions.handle_callback(callback)
+        return
+
+    # A live location arrives first as a message, then as silent edits of that message.
+    edited = update.get("edited_message")
+    if edited:
+        if edited["chat"]["type"] == "private" and edited.get("location"):
+            tracking.save_volunteer_location(edited["chat"]["id"], edited["location"])
         return
 
     message = update.get("message")
@@ -95,6 +106,8 @@ def _handle_update(update_id: int, update: dict) -> None:
 
     if voice:
         _handle_voice_note(update_id, chat_id, voice)
+    elif message.get("location", {}).get("live_period"):  # a volunteer on the way
+        tracking.save_volunteer_location(chat_id, message["location"])
     elif message.get("location"):
         reply = location.save_location(chat_id, message["location"])
         telegram.send_with_keyboard(chat_id, reply, messages.NO_KEYBOARD)

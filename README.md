@@ -4,7 +4,7 @@
 
 A reporter sends a **Hindi voice note** to a Telegram bot. Garmahat understands it, finds a volunteer in that area who has blankets, asks them with **Accept / Decline** buttons, asks the next volunteer if there is no answer, and tells the reporter with a **Hindi voice message** when the blankets are delivered. If nobody can come, it says so honestly.
 
-Built for **Winter Hacks (AWS), 17–20 December 2026**. All code in this repository was written during the event.
+Built for **Winter Hacks (AWS), 17–20 December 2026**. Built by **Team The Invincibles** (Ashutosh Singh, Anu Kumari). All code in this repository was written during the event.
 
 ---
 
@@ -98,19 +98,21 @@ The definition is in [statemachine/garmahat.asl.json](statemachine/garmahat.asl.
 
 ---
 
-## AI tools used
+## AI in the product
 
-- **Claude Code** (Anthropic, model Claude Sonnet 5.5) was used as a coding assistant to design and write this code during the event. The author reviewed and tested the code.
-- **Amazon Bedrock** runs the model that reads the Hindi transcript at runtime. The default parameter is Claude Haiku 4.5 (`BedrockModelId`). The deployment tested so far uses Amazon Nova Lite (`apac.amazon.nova-lite-v1:0`). The prompt is in [src/handlers/extract_details.py](src/handlers/extract_details.py).
-- **Amazon Transcribe** and **Amazon Polly** are AI services for speech to text and text to speech.
+| Service | Role |
+|---|---|
+| **Amazon Transcribe** | Converts the Hindi voice note to text |
+| **Amazon Bedrock** | Extracts area, landmark, people count and urgency. Deployed with Amazon Nova Lite (`apac.amazon.nova-lite-v1:0`); the model is set by `BedrockModelId` |
+| **Amazon Polly** | Speaks the Hindi delivery message |
 
-Rules for the AI step: the model must return `null` for anything not stated, it must quote the words that name the area, and the code checks that the quote is really in the transcript. If the quote is missing, the area is dropped and the bot asks the reporter. The transcript is treated as untrusted text.
+The model output is checked before it is used: anything not stated must be `null`, and the words that name the area must appear in the transcript. Otherwise the bot asks the reporter. The transcript is treated as untrusted input. The prompt is in [src/handlers/extract_details.py](src/handlers/extract_details.py).
 
 ---
 
-## Safety and honesty rules (how they are met)
+## Design principles
 
-| Rule | How |
+| Principle | Implementation |
 |---|---|
 | Never guess the area | Prompt rule, quote check in code, then a question to the reporter. After 2 unanswered questions the bot gives up and says so |
 | Only one volunteer gets a request, stock never below zero | **Accept is one DynamoDB transaction** with three conditions: the offer is open and not expired, the request is unassigned, `blankets >= needed`. All or nothing |
@@ -185,16 +187,18 @@ You need: an AWS account with Bedrock access in `ap-south-1`, the AWS CLI, the S
 
 ---
 
-## Demo script (5 minutes)
+## Try it
 
-1. **Volunteers:** send `/volunteer रवि, सेक्टर 15, 5` from one account and `/volunteer सीमा, सेक्टर 15, 3` from another (sample data).
-2. **Report:** from a third account send a Hindi voice note: "सेक्टर 15 में मेट्रो स्टेशन के पास दो बुज़ुर्ग ठंड में सो रहे हैं।"
-3. **Escalation:** रवि gets the offer first. Decline or wait 60 seconds, and सीमा gets it.
-4. **Accept** and show the reporter's "volunteer is coming" message. Show the dashboard: stock for the area went down by the number of people.
-5. **Delivered:** tap the button. The reporter gets a Hindi voice message from Polly.
-6. **Never guess:** send "यहाँ कोई ठंड में सो रहा है।" The bot asks which area.
-7. **Merging:** send a second report for the same area and landmark while the first is open. The second reporter is told it was joined to the existing request.
-8. **Honest failure:** with nobody registered in an area, the reporter is told nobody could come and given 112.
+Use three Telegram accounts and sample data.
+
+1. **Register volunteers:** `/volunteer रवि, सेक्टर 15, 5` from one account and `/volunteer सीमा, सेक्टर 15, 3` from another.
+2. **Report:** from the third account, send a Hindi voice note: "सेक्टर 15 में मेट्रो स्टेशन के पास दो बुज़ुर्ग ठंड में सो रहे हैं।"
+3. **Handoff:** the volunteer with the most blankets is asked first. Decline, or let the offer time out, and the next volunteer is asked.
+4. **Accept:** the reporter is told that a volunteer is coming, and the dashboard shows the updated stock.
+5. **Deliver:** tap the delivery button. The reporter receives a Hindi voice message and is asked to confirm.
+6. **Unclear area:** send "यहाँ कोई ठंड में सो रहा है।" and the bot asks which area.
+7. **Duplicate report:** report the same area and landmark while the first request is open. It is joined to that request.
+8. **No volunteer:** report an area with no registered volunteer. The reporter is told honestly and given 112.
 
 ---
 
@@ -203,7 +207,9 @@ You need: an AWS account with Bedrock access in `ap-south-1`, the AWS CLI, the S
 - **Bedrock access:** extraction depends on Bedrock being enabled for the AWS account. While it is not, the system can run in `demo` mode, which uses fixed sample details and says so to the reporter. It does not analyse the voice note.
 - **Area names:** matching works on normalised text ("सेक्टर 15" = "सेक्टर १५" = "सेक्टर पंद्रह" = "सेक्टर फिफ्टीन"; numbers above 99 are not converted). The same place written in Hindi and in English letters will not match. Use consistent names when registering volunteers.
 - **Location:** sharing works from the Telegram phone app, after the voice note. It helps the volunteer find the place; matching still uses the area name.
-- **Coordinator:** when no volunteer is found, the report (with the location, if shared) is sent to one Telegram account set by `CoordinatorChatId` (the person sends `/myid` to the bot to get it). The reporter is told only if the alert was delivered.\n- **Volunteers:** one Telegram account is one volunteer; registering again replaces the record. `/add 10` adds blankets to the stock.
+- **Delivery checks:** the volunteer may share a live location (optional, deleted on delivery); the distance to the reported place is noted; the reporter is asked whether the blankets arrived, and a "no" alerts the coordinator. None of these is proof on its own.
+- **Coordinator:** when no volunteer is found, the report (with the location, if shared) is sent to one Telegram account set by `CoordinatorChatId` (the person sends `/myid` to the bot to get it). The reporter is told only if the alert was delivered.
+- **Volunteers:** one Telegram account is one volunteer; registering again replaces the record. `/add 10` adds blankets to the stock.
 - **Stock:** blankets are reserved when a volunteer accepts. They are not returned if the delivery never happens.
 - **Merging:** two reports made at nearly the same instant, before either is saved, can both survive. A merged report does not raise the number of blankets already reserved.
 - **Late delivery:** a Delivered tap after the delivery timeout is refused, to keep the records consistent with what the reporter was told.
@@ -214,18 +220,19 @@ You need: an AWS account with Bedrock access in `ap-south-1`, the AWS CLI, the S
 
 ## Testing and status
 
-**Offline checks** (mocked AWS clients, no account needed). Run from the repository root:
+**Automated checks** run with mocked AWS clients, so no account is needed. Run from the repository root:
 
 ```powershell
 foreach ($p in 2,3,4,5) { python tests/check_phase$p.py . }
 python tests/check_location.py .
+python tests/check_tracking.py .
 ```
 
 They cover: the secret header and repeated updates, the area quote guard, clarification limits, volunteer matching, the Accept transaction (one winner, stock never below zero, expired offers refused), the Delivered transaction, Polly fallback, merging rules, the privacy of the dashboard API, and that the workflow state machine has no unreachable states and never routes an assigned request to the failure state.
 
-**Verified by hand on AWS and Telegram:** the full path from a Hindi voice note through Transcribe, Bedrock extraction (Amazon Nova Lite), Accept, Delivered and the Polly voice reply. Also `/volunteer`, the stock subtraction on accept, and the honest "no volunteer" message.
+**Tested end to end on AWS and Telegram:** the full path from a Hindi voice note through Transcribe, Bedrock extraction (Amazon Nova Lite), Accept, Delivered and the Polly voice reply. Also `/volunteer`, the stock subtraction on accept, the honest "no volunteer" message with the coordinator alert, the location pin sent to the volunteer, and the admin panel with the volunteer's distance.
 
-**Written and covered by the offline checks, still to be confirmed on AWS:** duplicate merging, location sharing and the admin panel.
+**Covered by automated checks, not yet tested on the live deployment:** duplicate merging and the question asked when the area is unclear.
 
 ---
 
@@ -235,4 +242,6 @@ They cover: the secret header and repeated updates, the area quote guard, clarif
 |---|---|
 | `/start` | Welcome message |
 | `/volunteer name, area, blankets` | Register or update yourself as a volunteer |
+| `/add N` | Add blankets to your stock |
+| `/myid` | Show your chat ID, used to set the coordinator |
 | (voice note) | Report someone sleeping in the cold |

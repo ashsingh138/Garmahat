@@ -7,11 +7,13 @@ import hmac
 import json
 import logging
 import os
+import time
 
 import boto3
 
 from common import telegram
 from common.areas import normalize_area
+from common.tracking import distance_metres
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -33,6 +35,7 @@ STATUS_GROUP = {
 }
 GROUPS = ["open", "assigned", "delivered", "unfulfilled", "merged", "failed"]
 ONGOING = ("open", "assigned")
+FAR_METRES = 500  # delivered further than this from the reported place: please check
 
 
 def handler(event, context):
@@ -47,7 +50,8 @@ def handler(event, context):
 
     items = _read_all(os.environ["REQUESTS_TABLE"])
     volunteers = _read_all(os.environ["VOLUNTEERS_TABLE"])
-    requests = [_request_row(item) for item in items]
+    by_chat = {v["chat_id"]["N"]: v for v in volunteers}
+    requests = [{**_request_row(item), **_tracking(item, by_chat)} for item in items]
     requests.sort(key=lambda row: row["created_at"], reverse=True)
     summary = {group: 0 for group in GROUPS}
     for row in requests:
@@ -96,6 +100,30 @@ def _request_row(item: dict) -> dict:
         "map_url": map_url,
         "merged_into": item.get("merged_into", {}).get("S"),
     }
+
+
+def _tracking(item: dict, volunteers: dict) -> dict:
+    """Where the assigned volunteer is, and how far a finished delivery can be trusted."""
+    status = item.get("status", {}).get("S")
+    row = {"check": None, "volunteer_map_url": None, "location_age_min": None, "distance_m": None}
+    if status == "DELIVERED":
+        confirmed = item.get("reporter_confirmed", {}).get("S")
+        distance = _number(item, "delivery_distance_m")
+        row["distance_m"] = distance
+        if confirmed == "no" or (distance is not None and distance > FAR_METRES and confirmed != "yes"):
+            row["check"] = "check"
+        else:
+            row["check"] = "confirmed" if confirmed == "yes" else "claimed"
+    elif status == "ASSIGNED":
+        volunteer = volunteers.get(item.get("volunteer_chat_id", {}).get("N"), {})
+        # Only a position sent after this task was accepted belongs to it.
+        if "last_latitude" in volunteer and int(volunteer["location_at"]["N"]) >= (_number(item, "assigned_at") or 0):
+            lat, lon = float(volunteer["last_latitude"]["N"]), float(volunteer["last_longitude"]["N"])
+            row["volunteer_map_url"] = f"https://www.google.com/maps?q={lat},{lon}"
+            row["location_age_min"] = max(0, round((time.time() - int(volunteer["location_at"]["N"])) / 60))
+            if "latitude" in item:
+                row["distance_m"] = distance_metres(lat, lon, float(item["latitude"]["N"]), float(item["longitude"]["N"]))
+    return row
 
 
 def _totals(items: list, volunteers: list) -> dict:

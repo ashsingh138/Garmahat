@@ -8,7 +8,7 @@ import os
 
 import boto3
 
-from common import location, messages, telegram
+from common import location, messages, telegram, tracking
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -33,6 +33,10 @@ def handler(event, context):
         _tell_everyone(request_id, event["chat_id"], messages.NO_VOLUNTEER + (messages.COORDINATOR_TOLD if told else ""))
     elif notice == "DELIVERED":
         _send_delivery_voice(request_id, event["chat_id"], event["volunteer_name"])
+        try:  # a failed question must not make the step repeat and resend the voice message
+            _for_each_reporter(request_id, event["chat_id"], lambda reporter: tracking.ask_reporter(reporter, request_id))
+        except Exception:
+            logger.exception("Could not ask for confirmation of %s", request_id)
     elif notice == "DELIVERY_UNCONFIRMED":
         logger.warning("Request %s: delivery not confirmed (%s)", request_id, event.get("error"))
         _set_status(request_id, "DELIVERY_UNCONFIRMED", only_if="ASSIGNED")

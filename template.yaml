@@ -201,6 +201,7 @@ Resources:
           WEBHOOK_SECRET_PARAM: !Ref WebhookSecretParam
           SEEN_UPDATES_TABLE: !Ref SeenUpdatesTable
           STATE_MACHINE_ARN: !Ref GarmahatStateMachine
+          COORDINATOR_CHAT_ID: !Ref CoordinatorChatId
       Events:
         Telegram:
           Type: HttpApi

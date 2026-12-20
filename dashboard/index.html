@@ -182,13 +182,13 @@
     <div class="tiles" id="tiles"></div>
     <div class="bar" id="bar"></div>
     <h2><i data-icon="truck"></i><span data-t="hOngoing">अभी चल रहे काम</span></h2>
-    <div class="box"><table><thead><tr><th data-t="since">कब से</th><th data-t="area">इलाका</th><th data-t="landmark">पहचान की जगह</th><th data-t="people">लोग</th><th data-t="status">स्थिति</th><th data-t="volunteer">स्वयंसेवक</th><th data-t="map">नक्शा</th></tr></thead><tbody id="ongoing"></tbody></table></div>
+    <div class="box"><table><thead><tr><th data-t="since">कब से</th><th data-t="area">इलाका</th><th data-t="landmark">पहचान की जगह</th><th data-t="people">लोग</th><th data-t="status">स्थिति</th><th data-t="volunteer">स्वयंसेवक</th><th data-t="map">नक्शा</th><th data-t="whereVolunteer">स्वयंसेवक कहाँ</th></tr></thead><tbody id="ongoing"></tbody></table></div>
     <h2><i data-icon="pin"></i><span data-t="hAreas">इलाके: कवरेज और माँग</span></h2>
     <div class="box"><table><thead><tr><th data-t="area">इलाका</th><th data-t="volunteer">स्वयंसेवक</th><th data-t="blanketsLeft">बचे कंबल</th><th data-t="totalRequests">कुल अनुरोध</th><th data-t="pending">बाकी</th><th data-t="deliveredCount">पहुँचाए गए</th></tr></thead><tbody id="areas"></tbody></table></div>
     <h2><i data-icon="users"></i><span data-t="hVolunteers">स्वयंसेवक और स्टॉक</span></h2>
     <div class="box"><table><thead><tr><th data-t="name">नाम</th><th data-t="area">इलाका</th><th data-t="blanketsLeft">बचे कंबल</th><th data-t="activeTasks">अभी के काम</th><th data-t="deliveredCount">पहुँचाए गए</th></tr></thead><tbody id="volunteers"></tbody></table></div>
     <h2><i data-icon="list"></i><span data-t="hRequests">सभी अनुरोध</span></h2>
-    <div class="box"><table><thead><tr><th data-t="time">समय</th><th data-t="area">इलाका</th><th data-t="landmark">पहचान की जगह</th><th data-t="people">लोग</th><th data-t="urgency">ज़रूरत</th><th data-t="status">स्थिति</th><th data-t="volunteer">स्वयंसेवक</th><th data-t="extraReports">जुड़ी रिपोर्ट</th></tr></thead><tbody id="requests"></tbody></table></div>
+    <div class="box"><table><thead><tr><th data-t="time">समय</th><th data-t="area">इलाका</th><th data-t="landmark">पहचान की जगह</th><th data-t="people">लोग</th><th data-t="urgency">ज़रूरत</th><th data-t="status">स्थिति</th><th data-t="volunteer">स्वयंसेवक</th><th data-t="extraReports">जुड़ी रिपोर्ट</th><th data-t="proof">पुष्टि</th></tr></thead><tbody id="requests"></tbody></table></div>
   </div>
 </main>
 <script>
@@ -196,6 +196,8 @@
 // Page texts in both languages. Data such as area names stays as it was reported.
 const TEXT = {
   hi: {
+    whereVolunteer: "स्वयंसेवक कहाँ", proof: "पुष्टि", notShared: "साझा नहीं की", minAgo: "मिनट पहले", away: "दूर",
+    checks: { confirmed: "पुष्टि हुई", claimed: "सिर्फ़ स्वयंसेवक ने कहा", check: "जाँच करें" },
     login: "एडमिन लॉगिन", back: "होम", logout: "लॉग आउट", tagline: "ठंड में किसी को देखें, तो बस बोल दें",
     homeHeading: "कोई ठंड में सो रहा है? किसे बताएँ, यह अब सोचना नहीं पड़ेगा।",
     homeText: "Telegram पर गर्महाट बॉट को हिंदी में वॉइस नोट भेजें। गर्महाट इलाके के स्वयंसेवक से कंबल पहुँचाने को पूछता है और आपको खबर देता है।",
@@ -221,6 +223,8 @@ const TEXT = {
     updated: "हर 10 सेकंड में अपने-आप अपडेट · आख़िरी बार", noData: "डेटा नहीं मिला:",
   },
   en: {
+    whereVolunteer: "Volunteer location", proof: "Proof", notShared: "not shared", minAgo: "min ago", away: "away",
+    checks: { confirmed: "Confirmed", claimed: "Volunteer's word only", check: "Please check" },
     login: "Admin login", back: "Home", logout: "Log out", tagline: "See someone out in the cold? Just say so",
     homeHeading: "Someone is sleeping in the cold? You no longer have to wonder whom to tell.",
     homeText: "Send a Hindi voice note to the Garmahat bot on Telegram. Garmahat asks a volunteer in that area to take a blanket, and keeps you informed.",
@@ -363,6 +367,24 @@ function fill(id, items, cells, emptyText, isAlert) {
     td.colSpan = body.parentElement.tHead.rows[0].cells.length; td.append(empty); tr_.append(td); body.append(tr_);
   }
 }
+const CHECKS = { confirmed: ["--delivered", "delivered"], claimed: ["--open", "open"], check: ["--unfulfilled", "failed"] };
+function checkTag(name) {
+  if (!name) return null;
+  const [color, symbol] = CHECKS[name];
+  const tag = el("span", null, { "--c": `var(${color})` }); tag.className = "tag";
+  tag.append(icon(symbol), tr("checks")[name]);
+  return tag;
+}
+const metres = (m) => (m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1)} km`);
+function whereIs(r) {
+  if (r.group !== "assigned") return null;
+  const link = mapLink(r.volunteer_map_url);
+  if (!link) return tr("notShared");
+  const box = el("span");
+  const far = r.distance_m === null ? "" : ` · ${metres(r.distance_m)} ${tr("away")}`;
+  box.append(link, ` · ${r.location_age_min} ${tr("minAgo")}${far}`);
+  return box;
+}
 const time = (seconds) => new Date(seconds * 1000).toLocaleString(tr("locale"));
 
 function render(data) {
@@ -377,7 +399,7 @@ function render(data) {
   statusBar(data.summary);
 
   fill("ongoing", data.requests.filter((r) => r.group === "open" || r.group === "assigned"),
-    (r) => [time(r.created_at), r.area, r.landmark, r.people_count, statusTag(r.group), r.volunteer, mapLink(r.map_url)],
+    (r) => [time(r.created_at), r.area, r.landmark, r.people_count, statusTag(r.group), r.volunteer, mapLink(r.map_url), whereIs(r)],
     tr("noOngoing"));
   // A row turns red when requests are waiting but nobody there has blankets.
   const most = Math.max(...data.areas.map((a) => a.blankets), 0);
@@ -386,7 +408,7 @@ function render(data) {
   fill("volunteers", data.volunteers, (v) => [v.name, v.area, v.blankets, v.active, v.delivered], tr("noVolunteers"));
   fill("requests", data.requests, (r) => [
     time(r.created_at), r.area, r.landmark, r.people_count, tr("urgencies")[r.urgency] ?? "—", statusTag(r.group),
-    r.volunteer, r.extra_reports || "—",
+    r.volunteer, r.extra_reports || "—", checkTag(r.check),
   ], tr("noRequests"));
   if ($("content").hidden) {
     $("content").hidden = false;

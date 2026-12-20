@@ -34,7 +34,7 @@ def main() -> None:
     payload = {
         "url": sys.argv[1],
         "secret_token": read_parameter(ssm, WEBHOOK_SECRET_PARAM),
-        "allowed_updates": ["message", "callback_query"],
+        "allowed_updates": ["message", "edited_message", "callback_query"],
     }
     request = urllib.request.Request(
         f"https://api.telegram.org/bot{token}/setWebhook",

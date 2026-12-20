@@ -76,11 +76,11 @@ nr.polly.synthesize_speech.return_value={"AudioStream":io.BytesIO(b"MP3DATA")}
 log.clear(); nr.handler({"notice":"DELIVERED","request_id":"q","chat_id":1,"volunteer_name":"रवि"},None)
 kw=nr.polly.synthesize_speech.call_args.kwargs
 assert kw["VoiceId"]=="Kajal" and kw["Engine"]=="neural" and kw["LanguageCode"]=="hi-IN" and kw["OutputFormat"]=="mp3" and "रवि" in kw["Text"]
-assert log[-1][0]=="audio" and log[-1][2]==b"MP3DATA"
+assert log[-2][0]=="audio" and log[-2][2]==b"MP3DATA"   # the arrival question comes after the voice
 # Polly fails -> same words as text, error logged, never a fake voice
 nr.polly.synthesize_speech.side_effect=RuntimeError("polly down"); log.clear()
 nr.handler({"notice":"DELIVERED","request_id":"q","chat_id":1,"volunteer_name":"रवि"},None)
-assert log[-1][0]=="send" and messages.VOICE_UNAVAILABLE in log[-1][2] and "रवि" in log[-1][2]
+assert log[-2][0]=="send" and messages.VOICE_UNAVAILABLE in log[-2][2] and "रवि" in log[-2][2]
 nr.polly.synthesize_speech.side_effect=None
 # unconfirmed: only from ASSIGNED
 log.clear(); nr.handler({"notice":"DELIVERY_UNCONFIRMED","request_id":"q","chat_id":1,"error":{"Error":"States.Timeout"}},None)

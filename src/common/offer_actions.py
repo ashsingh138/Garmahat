@@ -8,7 +8,7 @@ import time
 import boto3
 from botocore.exceptions import ClientError
 
-from common import messages, telegram
+from common import messages, telegram, tracking
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +86,7 @@ def _delivered(delivery_id: str, delivery: dict, chat_id: int, message_id: int) 
         telegram.edit_message_text(chat_id, message_id, delivery["text"]["S"] + "\n\n" + messages.DELIVERY_NO_LONGER_OPEN)
         return
 
+    tracking.finish_task(delivery["volunteer_chat_id"], delivery["request_id"])
     _send_result(delivery, {"decision": "DELIVERED", "volunteer_name": delivery["volunteer_name"]["S"]})
     telegram.edit_message_text(chat_id, message_id, delivery["text"]["S"] + "\n\n" + messages.DELIVERY_RECORDED)
 
@@ -127,9 +128,9 @@ def _accept(offer_id: str, offer: dict, chat_id: int, message_id: int) -> None:
                     "Update": {
                         "TableName": table("VOLUNTEERS_TABLE"),
                         "Key": {"chat_id": offer["volunteer_chat_id"]},
-                        "UpdateExpression": "SET blankets = blankets - :n",
+                        "UpdateExpression": "SET blankets = blankets - :n, on_task_until = :until",
                         "ConditionExpression": "blankets >= :n",
-                        "ExpressionAttributeValues": {":n": {"N": needed}},
+                        "ExpressionAttributeValues": {":n": {"N": needed}, ":until": {"N": str(int(now) + 6 * 3600)}},
                     }
                 },
             ]
