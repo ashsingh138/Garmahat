@@ -2,24 +2,66 @@
 
 **Someone sees a person sleeping in the cold but does not know whom to tell. Garmahat tells the right volunteer.**
 
-A reporter sends a **Hindi voice note** to a Telegram bot. Garmahat understands it, finds a volunteer in that area who has blankets, asks them with **Accept / Decline** buttons, asks the next volunteer if there is no answer, and tells the reporter with a **Hindi voice message** when the blankets are delivered. If nobody can come, it says so honestly.
+A passer-by sends a **Hindi voice note** to a Telegram bot. Garmahat understands it, finds a volunteer in that area who has blankets, asks them with **Accept / Decline** buttons, moves to the next volunteer if needed, and tells the reporter with a **Hindi voice message** when the blankets are delivered. If nobody can come, it says so honestly and alerts a coordinator.
 
-Built for **Winter Hacks (AWS), 17–20 December 2026**. Built by **Team The Invincibles** (Ashutosh Singh, Anu Kumari). All code in this repository was written during the event.
+No app to install and no form to fill: reporters and volunteers only need Telegram.
+
+- **Live site:** <https://main.d3fr759hf87dgd.amplifyapp.com> (the home page is public; the admin panel needs a key)
+- **Built for:** Winter Hacks (AWS / WeMakeDevs), 17–20 December 2026. All code in this repository was written during the event.
+- **Team:** The Invincibles (Ashutosh Singh, Anu Kumari)
 
 ---
 
-## How it works (user's view)
+## Contents
+
+[Features](#features) · [User journey](#user-journey) · [Architecture](#architecture) · [AWS services](#aws-services) · [AI in the product](#ai-in-the-product) · [Data model](#data-model) · [Security, privacy and reliability](#security-privacy-and-reliability) · [Deployment](#deployment) · [Try it](#try-it) · [Testing](#testing) · [Known limits](#known-limits) · [Roadmap](#roadmap)
+
+---
+
+## Features
+
+### For the reporter
+- Report by **Hindi voice note** (up to 2 minutes).
+- A Hindi summary of what was understood: area, landmark, number of people, urgency.
+- If the area is unclear, the bot **asks instead of guessing** (answer by voice or text, at most 2 questions).
+- Optional **location sharing**, so the volunteer gets a map pin.
+- Updates when a volunteer is coming and when the blankets are delivered (**Hindi voice message**).
+- A **Yes / No confirmation** that the blankets actually arrived.
+
+### For the volunteer
+- Register with one message: `/volunteer name, area, blankets`.
+- Add stock later with `/add N`.
+- Receive one offer at a time with **Accept / Decline** buttons.
+- After accepting: the reported spot as a map pin and a **Delivered** button.
+- Optionally share a **live location** while on the way.
+
+### For the coordinator
+- A Telegram **alert when no volunteer is found**, or when a reporter says the blankets did not arrive.
+- A web **admin panel**, refreshed every 10 seconds, in Hindi or English, with dark and light themes:
+  - totals: volunteers, blankets in stock, people helped and waiting, average delivery time;
+  - requests by stage: open, assigned, delivered, unfulfilled, merged, failed;
+  - coverage and demand per area, including areas with requests but no volunteer;
+  - volunteers with their stock, active tasks and deliveries;
+  - map links for ongoing requests, the volunteer's latest position and the distance to the spot;
+  - a delivery check: confirmed, claimed, or needs checking.
+
+### Matching and handoff
+- Volunteers in the same area with enough blankets, **most blankets first**.
+- A decline or no answer within the offer timeout moves to the next volunteer.
+- **Duplicate reports** of the same area and landmark within 6 hours are joined into one request.
+- Area names match across spellings: "सेक्टर 62", "सेक्टर ६२", "सेक्टर बासठ" and "सेक्टर सिक्सटी टू".
+
+---
+
+## User journey
 
 | Who | What they do | What they get |
 |---|---|---|
-| Reporter | Sends a Hindi voice note: where, and a nearby landmark | "Received", then a summary of what was understood, then "a volunteer is coming" |
-| Reporter (area unclear) | Answers a question by text or voice | The bot never guesses the area: it asks, up to 2 times, then says it cannot help |
-| Volunteer | `/volunteer रवि, सेक्टर 15, 5` (name, area, blankets) | A saved record. They can send it again to update it |
-| Volunteer | Taps **स्वीकार करें / मना करें** on an offer | Blankets are reserved for them on accept |
-| Volunteer | Taps **कंबल पहुँचा दिया** | The reporter gets a Hindi voice message (MP3) |
-| Anyone with the key | Opens the web dashboard | Admin panel: ongoing work, coverage and demand per area, volunteers and their stock, deliveries, all requests |
-
-Offers are sent one volunteer at a time (most blankets first). No answer within the timeout (60 seconds in the demo) counts as a decline.
+| Reporter | Sends a voice note, optionally a location | "Received", a summary, then "a volunteer is coming" |
+| Volunteer | Taps **स्वीकार करें** (accept) or **मना करें** (decline) | On accept, blankets are reserved and the spot is sent |
+| Volunteer | Taps **कंबल पहुँचा दिया** (delivered) | Delivery is recorded |
+| Reporter | Listens to the voice message and taps Yes or No | Their answer is recorded |
+| Coordinator | Watches the panel and Telegram alerts | Sees what needs a human |
 
 ---
 
@@ -27,73 +69,73 @@ Offers are sent one volunteer at a time (most blankets first). No answer within 
 
 ```mermaid
 flowchart LR
-  R["Reporter<br/>(Telegram)"] -->|"Hindi voice note"| TG["Telegram"]
-  V["Volunteer<br/>(Telegram)"] <-->|"Accept / Delivered buttons"| TG
+  R["Reporter<br/>(Telegram)"] <-->|"voice note, location, replies"| TG["Telegram"]
+  V["Volunteer<br/>(Telegram)"] <-->|"offers, buttons, live location"| TG
   TG -->|"webhook + secret header"| APIGW["API Gateway<br/>(HTTP API)"]
   APIGW --> WH["Webhook Lambda<br/>verify, dedupe, route"]
   WH -->|"StartExecution"| SFN["Step Functions<br/>request workflow"]
-  WH -->|"button tap: DynamoDB transaction<br/>+ SendTaskSuccess"| SFN
+  WH -->|"accept / delivered<br/>+ SendTaskSuccess"| SFN
   WH <--> DDB[("DynamoDB<br/>requests, volunteers,<br/>offers, seen updates")]
   SFN --> L["Workflow Lambdas"]
   L <--> DDB
   L --> S3[("S3<br/>voice notes, transcripts")]
   SFN -->|"start / get job"| TR["Amazon Transcribe<br/>hi-IN"]
   TR --> S3
-  L -->|"Converse API"| BR["Amazon Bedrock<br/>area, landmark, count, urgency"]
+  L -->|"Converse API"| BR["Amazon Bedrock<br/>Nova Lite"]
   L -->|"SynthesizeSpeech"| PO["Amazon Polly<br/>Hindi voice"]
   L -->|"messages"| TG
-  SSM["SSM Parameter Store<br/>bot token, secrets"] -.-> WH
+  SSM["SSM Parameter Store<br/>token, secrets, key"] -.-> WH
   SSM -.-> L
-  AMP["AWS Amplify<br/>dashboard page"] -->|"GET /dashboard + key"| APIGW
+  AMP["AWS Amplify<br/>home page + admin panel"] -->|"GET /dashboard + key"| APIGW
   APIGW --> DASH["Dashboard Lambda<br/>read only"]
   DASH --> DDB
 ```
 
-### The request workflow (Step Functions)
+### Request workflow (Step Functions)
 
 ```mermaid
 flowchart TD
-  A["Voice note or typed answer"] --> B["SaveAudio -> S3"]
+  A["Voice note"] --> B["Save audio to S3"]
   B --> C["Transcribe hi-IN (poll, max 3 min)"]
-  C --> D["ExtractDetails (Bedrock)"]
-  A -->|"typed answer"| D
+  C --> D["Extract details (Bedrock)"]
+  T["Typed answer"] --> D
   D --> E{"Area clear?"}
-  E -->|"no, fewer than 2 questions asked"| F["Ask the reporter, wait for the next message"]
+  E -->|"no, fewer than 2 questions asked"| F["Ask the reporter"]
   E -->|"no, asked twice"| G["Tell the reporter honestly, stop"]
   E -->|"yes"| H["Save details, reply in Hindi"]
   H --> I{"Open request for the same<br/>area and landmark?"}
-  I -->|"yes"| J["Merge into the older request, tell the reporter"]
+  I -->|"yes"| J["Merge and tell the reporter"]
   I -->|"no"| K["Find volunteers: same area, enough blankets"]
   K --> L{"Any candidate?"}
-  L -->|"no"| M["Tell the reporter: nobody could come (112)"]
-  L -->|"yes"| N["Ask one volunteer (waitForTaskToken, timeout)"]
+  L -->|"no"| M["Tell the reporter (112),<br/>alert the coordinator"]
+  L -->|"yes"| N["Ask one volunteer (waitForTaskToken)"]
   N -->|"decline / timeout / unreachable"| O{"More candidates?"}
   O -->|"yes"| N
   O -->|"no"| M
-  N -->|"accept (DynamoDB transaction)"| P["Tell reporters: a volunteer is coming"]
+  N -->|"accept (DynamoDB transaction)"| P["Tell reporters a volunteer is coming"]
   P --> Q["Wait for Delivered (waitForTaskToken)"]
-  Q -->|"tapped"| R["Polly Hindi MP3 to every reporter"]
+  Q -->|"tapped"| R["Polly voice message, ask to confirm"]
   Q -->|"timeout"| S["Tell reporters: delivery not confirmed"]
 ```
 
-The definition is in [statemachine/garmahat.asl.json](statemachine/garmahat.asl.json).
+Definition: [statemachine/garmahat.asl.json](statemachine/garmahat.asl.json).
 
 ---
 
-## AWS services used
+## AWS services
 
-| Service | Used for |
+| Service | How it is used |
 |---|---|
-| **API Gateway (HTTP API)** | Telegram webhook (`POST /webhook`) and the dashboard data (`GET /dashboard`) |
-| **AWS Lambda** (Python 3.12, arm64) | 12 functions, each with its own least-privilege IAM role |
-| **AWS Step Functions** | The request workflow, with `waitForTaskToken` for offers and for delivery |
-| **Amazon S3** | Voice notes and transcripts (private, encrypted, deleted after 7 days) |
+| **API Gateway (HTTP API)** | `POST /webhook` for Telegram and `GET /dashboard` for the panel, with throttling |
+| **AWS Lambda** (Python 3.12, arm64) | 12 functions, each with its own IAM policy |
+| **AWS Step Functions** | The request workflow; `waitForTaskToken` pauses it until a volunteer answers or delivers |
+| **Amazon S3** | Voice notes and transcripts: private, encrypted, deleted after 7 days |
 | **Amazon Transcribe** | Hindi (`hi-IN`) speech to text from Telegram's OGG/Opus audio |
-| **Amazon Bedrock** | Turns the transcript into JSON: area, landmark, people count, urgency (model ID is a stack parameter) |
-| **Amazon Polly** | Hindi voice (Kajal, neural) for the delivery message, sent as MP3 |
-| **Amazon DynamoDB** | Requests, volunteers, offers (task tokens), seen Telegram updates; conditional writes and transactions |
-| **AWS Systems Manager Parameter Store** | Bot token, webhook secret and dashboard key (SecureString). Nothing secret is in the code or the repo |
-| **AWS Amplify Hosting** | The static dashboard page |
+| **Amazon Bedrock** | Extracts structured details from the transcript (Amazon Nova Lite) |
+| **Amazon Polly** | Hindi neural voice (Kajal) for the delivery message |
+| **Amazon DynamoDB** | On-demand tables with conditional writes, transactions, indexes and TTL |
+| **AWS Systems Manager Parameter Store** | Bot token, webhook secret and dashboard key as SecureStrings |
+| **AWS Amplify Hosting** | The home page and admin panel |
 | **AWS SAM / CloudFormation, IAM, CloudWatch Logs** | Infrastructure as code, permissions, logs |
 
 ---
@@ -103,87 +145,103 @@ The definition is in [statemachine/garmahat.asl.json](statemachine/garmahat.asl.
 | Service | Role |
 |---|---|
 | **Amazon Transcribe** | Converts the Hindi voice note to text |
-| **Amazon Bedrock** | Extracts area, landmark, people count and urgency. Deployed with Amazon Nova Lite (`apac.amazon.nova-lite-v1:0`); the model is set by `BedrockModelId` |
+| **Amazon Bedrock** (`apac.amazon.nova-lite-v1:0`) | Returns area, landmark, people count and urgency as JSON |
 | **Amazon Polly** | Speaks the Hindi delivery message |
 
-The model output is checked before it is used: anything not stated must be `null`, and the words that name the area must appear in the transcript. Otherwise the bot asks the reporter. The transcript is treated as untrusted input. The prompt is in [src/handlers/extract_details.py](src/handlers/extract_details.py).
+The model output is checked before use: anything not stated must be `null`, and the words that name the area must appear in the transcript, otherwise the bot asks the reporter. The transcript is treated as untrusted input. The model is a stack parameter (`BedrockModelId`). Prompt: [src/handlers/extract_details.py](src/handlers/extract_details.py).
 
 ---
 
-## Design principles
+## Data model
 
-| Principle | Implementation |
+| Table | Key | Indexes and expiry | Holds |
+|---|---|---|---|
+| Requests | `request_id` | `awaiting-index`, `merge-index`, `reporter-index` | Status, details, reporter, assigned volunteer, location, confirmation |
+| Volunteers | `chat_id` | `area-index` | Name, area, blanket stock, position while on a task |
+| Offers | `offer_id` | TTL | One question to one volunteer, with its Step Functions task token |
+| Seen updates | `update_id` | TTL, 24 hours | Telegram updates already handled |
+
+---
+
+## Security, privacy and reliability
+
+| Area | Implementation |
 |---|---|
-| Never guess the area | Prompt rule, quote check in code, then a question to the reporter. After 2 unanswered questions the bot gives up and says so |
-| Only one volunteer gets a request, stock never below zero | **Accept is one DynamoDB transaction** with three conditions: the offer is open and not expired, the request is unassigned, `blankets >= needed`. All or nothing |
-| Token in the button | Only a short 8-character id goes into the button. The Step Functions task token stays in DynamoDB |
-| Telegram webhook security | Secret header checked in constant time. Repeated `update_id`s are ignored. A failed update is forgotten so Telegram can retry it |
-| Secrets | Bot token, webhook secret and dashboard key live in SSM Parameter Store. Errors never contain the token |
+| Secrets | Kept in SSM Parameter Store; none in the code or repository. Errors never contain the bot token |
+| Webhook | Secret header compared in constant time; repeated updates ignored; a failed update is retried |
 | Least privilege | Each Lambda has its own policy listing only the calls it needs ([template.yaml](template.yaml)) |
-| No fake success | Every failure is logged and the user is told. If Polly fails, the same words are sent as text and the message says so. If a delivery is never confirmed, the reporter is told that |
-| Location | Optional: the reporter taps a button to share it. A volunteer receives it only after accepting; the admin panel shows a map link only while the request is open |
-| No faces or photos | Only voice notes, text and an optional location are handled. Voice notes expire from S3 after 7 days. The demo uses sample data |
+| No double assignment | **Accept is one DynamoDB transaction**: offer open, request unassigned, enough blankets. Stock never goes below zero |
+| Buttons | Carry only a short id; the task token stays in DynamoDB. Only the person who was asked can answer |
+| Dashboard | Read only, protected by a key. No chat ids, tokens or transcripts; volunteer first names only |
+| Location | Optional. A volunteer receives the spot only after accepting. The volunteer's position is deleted on delivery |
+| Photos | None. Only voice notes, text and optional location. Audio and transcripts expire after 7 days |
+| Honest failures | Errors are logged and the user is told. If Polly fails, the message is sent as text and says so |
 
 ---
 
 ## Repository layout
 
 ```
-template.yaml              SAM template: all AWS resources and permissions
-statemachine/              Step Functions definition
-src/handlers/              One file per Lambda
-src/common/                Telegram helper, Hindi messages, volunteers, offer actions, area matching
-scripts/set_webhook.py     Register the Telegram webhook (reads secrets from SSM)
-scripts/deploy_dashboard.py  Upload the dashboard to Amplify Hosting
-dashboard/index.html       Static dashboard page
+template.yaml                 SAM template: all AWS resources and permissions
+statemachine/                 Step Functions definition
+src/handlers/                 One file per Lambda
+src/common/                   Telegram helper, Hindi messages, volunteers, offers, areas, location, tracking
+scripts/set_webhook.py        Registers the Telegram webhook (reads secrets from SSM)
+scripts/deploy_dashboard.py   Uploads the dashboard to Amplify Hosting
+dashboard/index.html          Home page and admin panel
+tests/                        Automated checks with mocked AWS clients
 ```
 
 ---
 
-## Deploy it yourself
+## Deployment
 
-You need: an AWS account with Bedrock access in `ap-south-1`, the AWS CLI, the SAM CLI, Python 3.12+ with `boto3`, and a Telegram bot from @BotFather. Commands are for PowerShell.
+**You need:** an AWS account with Bedrock model access in `ap-south-1`, the AWS CLI, the SAM CLI, Python 3.12+ with `boto3`, and a Telegram bot from @BotFather. Commands are for PowerShell.
 
-1. **Log in** and check the account:
-   ```powershell
-   aws login --profile garmahat
-   $env:AWS_PROFILE = "garmahat"
-   aws sts get-caller-identity
-   ```
-2. **Store the secrets.** Paste the bot token with a right-click, not Ctrl+V:
-   ```powershell
-   $token = Read-Host "Paste bot token"
-   aws ssm put-parameter --region ap-south-1 --name /garmahat/telegram_bot_token --type SecureString --value $token
-   $secret = python -c "import secrets; print(secrets.token_urlsafe(32))"
-   aws ssm put-parameter --region ap-south-1 --name /garmahat/telegram_webhook_secret --type SecureString --value $secret
-   $key = python -c "import secrets; print(secrets.token_urlsafe(24))"
-   aws ssm put-parameter --region ap-south-1 --name /garmahat/dashboard_key --type SecureString --value $key
-   ```
-3. **Deploy:**
-   ```powershell
-   sam build
-   sam deploy --guided
-   ```
-   Parameters:
+**1. Log in** (the profile name is your choice)
+```powershell
+aws login --profile garmahat2
+$env:AWS_PROFILE = "garmahat2"
+aws sts get-caller-identity
+```
 
-   | Parameter | Default | Meaning |
-   |---|---|---|
-   | `BedrockModelId` | `anthropic.claude-haiku-4-5-20251001-v1:0` | Model or inference profile ID. In India you may need the profile ID, for example `in.anthropic.claude-haiku-4-5-20251001-v1:0` |
-   | `ExtractionMode` | `bedrock` | `demo` returns fixed sample details and tells the reporter so. For testing only |
-   | `OfferTimeoutSeconds` | `60` | Time a volunteer has to answer an offer |
-   | `DeliveryTimeoutSeconds` | `21600` | Time to confirm a delivery (6 hours). Use `300` for a quick demo |
-   | `PollyVoiceId` | `Kajal` | Polly neural voice |
-   | `BotTokenParam`, `WebhookSecretParam`, `DashboardKeyParam` | `/garmahat/...` | Names of the SSM parameters |
+**2. Store the secrets.** Paste the bot token with a right-click.
+```powershell
+$token = Read-Host "Paste bot token"
+aws ssm put-parameter --region ap-south-1 --name /garmahat/telegram_bot_token --type SecureString --value $token
+$secret = python -c "import secrets; print(secrets.token_urlsafe(32))"
+aws ssm put-parameter --region ap-south-1 --name /garmahat/telegram_webhook_secret --type SecureString --value $secret
+$key = python -c "import secrets; print(secrets.token_urlsafe(24))"
+aws ssm put-parameter --region ap-south-1 --name /garmahat/dashboard_key --type SecureString --value $key
+```
 
-4. **Register the webhook** with the `WebhookUrl` from the stack outputs:
-   ```powershell
-   python scripts/set_webhook.py "https://xxxx.execute-api.ap-south-1.amazonaws.com/webhook"
-   ```
-5. **Deploy the dashboard:**
-   ```powershell
-   python scripts/deploy_dashboard.py
-   ```
-   Open the printed address. It shows a home page about the project; click **Admin login** and enter your dashboard key. The script writes the API address into the page, and the key is never stored in it.
+**3. Build and deploy**
+```powershell
+sam build
+sam deploy --stack-name garmahat --region ap-south-1 --resolve-s3 --capabilities CAPABILITY_IAM
+```
+
+Add `--parameter-overrides Name=value` to change a setting:
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `BedrockModelId` | `apac.amazon.nova-lite-v1:0` | Bedrock model or inference profile |
+| `OfferTimeoutSeconds` | `60` | Time a volunteer has to answer an offer |
+| `DeliveryTimeoutSeconds` | `21600` | Time to confirm a delivery (6 hours) |
+| `CoordinatorChatId` | empty | Telegram chat that receives alerts; get the ID with `/myid` |
+| `PollyVoiceId` | `Kajal` | Polly neural voice |
+| `BotTokenParam`, `WebhookSecretParam`, `DashboardKeyParam` | `/garmahat/...` | Names of the SSM parameters |
+
+**4. Register the webhook** with the `WebhookUrl` from the stack outputs
+```powershell
+python scripts/set_webhook.py "https://<api-id>.execute-api.ap-south-1.amazonaws.com/webhook"
+```
+
+**5. Publish the dashboard**
+```powershell
+python scripts/deploy_dashboard.py
+```
+Open the printed address, click **Admin login** and enter your dashboard key. The script writes the API address into the page; the key is never stored in it.
 
 ---
 
@@ -191,52 +249,17 @@ You need: an AWS account with Bedrock access in `ap-south-1`, the AWS CLI, the S
 
 Use three Telegram accounts and sample data.
 
-1. **Register volunteers:** `/volunteer रवि, सेक्टर 15, 5` from one account and `/volunteer सीमा, सेक्टर 15, 3` from another.
-2. **Report:** from the third account, send a Hindi voice note: "सेक्टर 15 में मेट्रो स्टेशन के पास दो बुज़ुर्ग ठंड में सो रहे हैं।"
-3. **Handoff:** the volunteer with the most blankets is asked first. Decline, or let the offer time out, and the next volunteer is asked.
-4. **Accept:** the reporter is told that a volunteer is coming, and the dashboard shows the updated stock.
-5. **Deliver:** tap the delivery button. The reporter receives a Hindi voice message and is asked to confirm.
-6. **Unclear area:** send "यहाँ कोई ठंड में सो रहा है।" and the bot asks which area.
-7. **Duplicate report:** report the same area and landmark while the first request is open. It is joined to that request.
-8. **No volunteer:** report an area with no registered volunteer. The reporter is told honestly and given 112.
+1. **Register:** `/volunteer रवि, सेक्टर 62, 5` from one account and `/volunteer सीमा, सेक्टर 62, 10` from another.
+2. **Report:** from the third account, send a voice note: "सेक्टर बासठ में मंदिर के पास दो बुज़ुर्ग ठंड में सो रहे हैं।" Then share a location from the phone app.
+3. **Handoff:** सीमा is asked first (more blankets). Decline, and रवि is asked.
+4. **Accept:** रवि receives the pin; the reporter is told that help is coming.
+5. **Track:** share a live location as रवि and open the admin panel.
+6. **Deliver:** tap the delivery button. The reporter hears the voice message and confirms.
+7. **Unclear area:** send "यहाँ कोई ठंड में सो रहा है।" The bot asks which area.
+8. **Duplicate:** repeat a report while the first is open. It joins the existing request.
+9. **No volunteer:** report "सेक्टर नब्बे". The reporter is told honestly and the coordinator is alerted.
 
----
-
-## Known limits
-
-- **Bedrock access:** extraction depends on Bedrock being enabled for the AWS account. While it is not, the system can run in `demo` mode, which uses fixed sample details and says so to the reporter. It does not analyse the voice note.
-- **Area names:** matching works on normalised text ("सेक्टर 15" = "सेक्टर १५" = "सेक्टर पंद्रह" = "सेक्टर फिफ्टीन"; numbers above 99 are not converted). The same place written in Hindi and in English letters will not match. Use consistent names when registering volunteers.
-- **Location:** sharing works from the Telegram phone app, after the voice note. It helps the volunteer find the place; matching still uses the area name.
-- **Delivery checks:** the volunteer may share a live location (optional, deleted on delivery); the distance to the reported place is noted; the reporter is asked whether the blankets arrived, and a "no" alerts the coordinator. None of these is proof on its own.
-- **Coordinator:** when no volunteer is found, the report (with the location, if shared) is sent to one Telegram account set by `CoordinatorChatId` (the person sends `/myid` to the bot to get it). The reporter is told only if the alert was delivered.
-- **Volunteers:** one Telegram account is one volunteer; registering again replaces the record. `/add 10` adds blankets to the stock.
-- **Stock:** blankets are reserved when a volunteer accepts. They are not returned if the delivery never happens.
-- **Merging:** two reports made at nearly the same instant, before either is saved, can both survive. A merged report does not raise the number of blankets already reserved.
-- **Late delivery:** a Delivered tap after the delivery timeout is refused, to keep the records consistent with what the reporter was told.
-- **Dashboard:** a read-only page protected by one shared key. It is meant for the demo.
-- **Telegram only**, private chats only, one language (Hindi).
-
----
-
-## Testing and status
-
-**Automated checks** run with mocked AWS clients, so no account is needed. Run from the repository root:
-
-```powershell
-foreach ($p in 2,3,4,5) { python tests/check_phase$p.py . }
-python tests/check_location.py .
-python tests/check_tracking.py .
-```
-
-They cover: the secret header and repeated updates, the area quote guard, clarification limits, volunteer matching, the Accept transaction (one winner, stock never below zero, expired offers refused), the Delivered transaction, Polly fallback, merging rules, the privacy of the dashboard API, and that the workflow state machine has no unreachable states and never routes an assigned request to the failure state.
-
-**Tested end to end on AWS and Telegram:** the full path from a Hindi voice note through Transcribe, Bedrock extraction (Amazon Nova Lite), Accept, Delivered and the Polly voice reply. Also `/volunteer`, the stock subtraction on accept, the honest "no volunteer" message with the coordinator alert, the location pin sent to the volunteer, and the admin panel with the volunteer's distance.
-
-**Covered by automated checks, not yet tested on the live deployment:** duplicate merging and the question asked when the area is unclear.
-
----
-
-## Commands
+### Bot commands
 
 | Command | Meaning |
 |---|---|
@@ -244,4 +267,46 @@ They cover: the secret header and repeated updates, the area quote guard, clarif
 | `/volunteer name, area, blankets` | Register or update yourself as a volunteer |
 | `/add N` | Add blankets to your stock |
 | `/myid` | Show your chat ID, used to set the coordinator |
-| (voice note) | Report someone sleeping in the cold |
+
+---
+
+## Testing
+
+Automated checks run with mocked AWS clients, so no account is needed:
+
+```powershell
+foreach ($p in 2,3,4,5) { python tests/check_phase$p.py . }
+python tests/check_location.py .
+python tests/check_tracking.py .
+```
+
+They cover the webhook secret and repeated updates, the area quote guard, clarification limits, volunteer matching, the Accept and Delivered transactions, the Polly fallback, merging rules, location and tracking, dashboard privacy, and the structure of the state machine.
+
+**Tested end to end on AWS and Telegram:** voice note to Transcribe to Bedrock, volunteer registration, Accept and Delivered, the Polly voice reply, stock updates, location pin, the coordinator alert when no volunteer exists, and the volunteer's distance on the admin panel.
+
+**Covered by automated checks, not yet tested on the live deployment:** duplicate merging and the question asked when the area is unclear.
+
+---
+
+## Known limits
+
+- **Telegram only**, private chats, Hindi conversation.
+- **Area matching is by name.** The same place in Hindi and in English letters will not match, and number words above 99 are not converted. Location is used for directions and checks, not for matching.
+- **Location** can be shared only from the Telegram phone app. A live location is started by the volunteer.
+- **One Telegram account is one volunteer;** registering again replaces the record.
+- **Stock** is reserved on accept and is not returned if the delivery never happens.
+- **Delivery checks** (reporter confirmation and distance) are signals, not proof.
+- **Merging:** two reports saved at nearly the same instant can both survive.
+- **Late delivery:** a Delivered tap after the timeout is refused.
+- **Retention:** request and volunteer records stay in DynamoDB until deleted.
+- **Dashboard** uses one shared key; it is not a full user login system.
+
+---
+
+## Roadmap
+
+- Volunteer verification through NGOs
+- On / off duty and a "can't go" button
+- Individual coordinator logins and data retention rules
+- Matching by distance
+- WhatsApp and more languages

@@ -14,7 +14,7 @@ Parameters:
 
   BedrockModelId:
     Type: String
-    Default: anthropic.claude-haiku-4-5-20251001-v1:0
+    Default: apac.amazon.nova-lite-v1:0
     Description: Bedrock model or inference profile ID used to extract request details
   ExtractionMode:
     Type: String
